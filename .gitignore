@@ -18,8 +18,20 @@ Thumbs.db
 data/raw/*.mp4
 !data/raw/demo_hello.mp4
 
-# Downloaded model bundle (auto-fetched if missing)
+# Real WLASL clips (re-download with scripts/download_wlasl_subset.py)
+data/wlasl_videos/*.mp4
+
+# ASL Citizen may not be redistributed (Microsoft Research License). Its videos and landmark
+# cache live in ~/datasets/asl_citizen; these patterns guard against copies in the repo.
+**/asl_citizen/
+*asl_citizen*.npz
+
+# Your own sign recordings (landmarks of your hands and body)
+data/user_samples/
+
+# Downloaded model bundles (auto-fetched if missing)
 models/hand_landmarker.task
+models/pose_landmarker_*.task
 
 # LaTeX auxiliary build files
 *.aux

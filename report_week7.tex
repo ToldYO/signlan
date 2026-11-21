@@ -1,0 +1,153 @@
+\documentclass{article}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{Progress Report -- Week 7\\
+\large Two-Hand Tracking and Representation for Dynamic ASL Recognition}
+\author{
+  Ahmad Nakhala \\
+  \texttt{aalnakha@emich.edu} \\
+  \vspace{0.3em}
+  \normalsize Code Repository: \url{https://github.com/ToldYO/signlan}
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section*{Project Overview}
+This project develops a low-latency, privacy-preserving recognizer for dynamic American Sign Language (ASL) words that works on hand-keypoint trajectories instead of raw video. MediaPipe hand landmarks \cite{zhang2020mediapipe} are wrist-centered, scale-normalized, resampled to $T=30$ frames, and classified by sequence models. Weeks~1--3 built the perception stack, classical baselines \cite{breiman2001random,cortes1995support}, a BiGRU with temporal attention \cite{cho2014learning,bahdanau2014neural}, and a dilated 1D temporal convolutional network (TCN) \cite{bai2018empirical}. Weeks~4--5 added graph and attention models \cite{yan2018spatial}, temperature calibration \cite{guo2017calibration}, and robustness tests. Week~6 replaced single-split numbers with repeated stratified cross-validation, bootstrap intervals \cite{efron1994introduction}, McNemar tests \cite{dietterich1998approximate}, and an ONNX deployment path.
+
+Until now every experiment used \textbf{one hand} (63 features per frame). Many signs in our 30-word vocabulary are two-handed, for example \textit{book}, \textit{house}, \textit{school}, \textit{family}, \textit{more}, and \textit{stop}. In some of them both hands move symmetrically. In others, the non-dominant hand stays still as a base for the dominant hand \cite{battison1978lexical}. A single-hand recognizer cannot see the second hand. It also has no control over \emph{which} hand it tracks. The goal of \textbf{Week~7} was to add the second hand to the whole pipeline (perception, preprocessing, data, models, evaluation, and the live demo) and to measure what it changes.
+
+\section*{Current Progress}
+
+\subsection*{1. Stable two-hand perception}
+\label{sec:slots}
+The extractor already accepted \texttt{num\_hands=2}, but it filled the two 63-dimensional slots in MediaPipe's output order. Testing this path showed two problems:
+\begin{itemize}
+    \item MediaPipe returns detected hands in an arbitrary order that changes from frame to frame.
+    \item Its handedness label is unreliable. On our synthetic two-hand clips it labels \emph{both} hands ``Right'' with confidence above 0.96.
+\end{itemize}
+As a result, the two hands could swap slots in the middle of a sign. Week~7 adds a slot-assignment step (\texttt{assign\_hand\_slots} in \texttt{src/keypoint\_extractor.py}). Slot~0 always holds the dominant hand and slot~1 the non-dominant hand:
+\begin{enumerate}
+    \item \textbf{Temporal continuity.} Once a hand has been seen, each new detection is matched to the slot whose previous wrist position is closest. For two hands, the assignment $\pi$ minimizes
+    \[
+    \sum_{d} \bigl\lVert w_d^{(t)} - w_{\pi(d)}^{(t-1)} \bigr\rVert_2,
+    \]
+    where $w_d^{(t)}$ is the wrist of detection $d$ at frame $t$. Detections continue existing tracks first and only open a free slot if there are more detections than tracks.
+    \item \textbf{Track initialization.} If two hands appear together with different handedness labels, the label decides the slots. If their labels are identical, image position decides: the dominant hand appears on the image left in an unflipped camera frame.
+    \item \textbf{Lone hands.} A single hand with no history goes to the dominant slot, because one-handed signs are produced with the dominant hand.
+\end{enumerate}
+Missing frames are now interpolated \emph{per hand}. Previously a frame was either fully present or fully missing. Now a non-dominant hand that disappears for a few frames is interpolated from its own neighboring detections. A hand that never appears in a clip stays all-zero. The extractor also returns a per-slot presence mask of shape $(L, 2)$.
+
+\subsection*{2. Two-hand representation with inter-hand displacement}
+Each hand is normalized independently, as before (wrist-centering and division by the wrist-to-middle-MCP distance). However, this per-hand normalization removes \emph{where the hands are relative to each other}, which is the main cue in symmetric and base-hand signs. After centering, the non-dominant wrist landmark is always zero, so it carries no information. We store the inter-hand displacement in this unused slot:
+\[
+P''_{1,\text{wrist}} = \frac{W_1 - W_0}{\lVert P_{0,\text{mcp}} - W_0 \rVert_2},
+\]
+where $W_h$ is the raw wrist of hand $h$ and the denominator is the dominant hand's size. The encoding is invariant to translation and to uniform scaling, as the unit tests verify. It keeps the 126-dimensional layout, so all five deep models run without architecture changes. When a hand is absent, its 63 values stay zero, so absence remains visible to the model. In addition, the kinematic augmentations (jitter, scaling, rotation) now keep an absent hand at exactly zero instead of turning ``no hand'' into noise.
+
+\subsection*{3. Two-hand synthetic benchmark}
+The Week~1 benchmark draws only one hand, so it cannot test any of the above. \texttt{generate\_two\_hand\_benchmark\_dataset} renders a new 150-clip benchmark (\texttt{data/raw\_two\_hand}) with the same 30 glosses, clip lengths, and 60/20/20 split. The 13 glosses that are two-handed in citation form get a mirrored second hand. Its motion follows one of four interaction patterns, inspired by the two-handed sign types of \cite{battison1978lexical}:
+\begin{itemize}
+    \item \textbf{mirror:} mirror-symmetric motion (\textit{help}, \textit{more}, \textit{sad});
+    \item \textbf{alternate:} up and down in opposite phase (\textit{book}, \textit{come}, \textit{friend}, \textit{house});
+    \item \textbf{base:} a stationary base hand (\textit{computer}, \textit{go}, \textit{stop}, \textit{want});
+    \item \textbf{converge:} the hands approach and separate (\textit{family}, \textit{school}).
+\end{itemize}
+Two further changes make the benchmark more realistic:
+\begin{itemize}
+    \item \textbf{Signer variation.} The Week~1 generator seeded NumPy's random generator but never sampled from it, so the five clips of a gloss differed only in length. The new generator adds per-clip variation in position ($\pm25$\,px), hand size ($\pm10\%$), speed ($\pm8\%$), phase, and hand separation.
+    \item \textbf{Stable gloss parameters.} Gloss-specific motion parameters now come from a stable CRC32 hash. The old generator used Python's \texttt{hash()}, which changes between processes.
+\end{itemize}
+Every clip stores its ground-truth wrist positions, so slot assignment can be scored directly.
+
+\subsection*{4. Experimental protocol}
+\texttt{scripts/run\_week7\_pipeline.py} extracts every clip with three detector configurations and then runs the Week~6 protocol on four input representations. The protocol is 5-fold stratified cross-validation repeated twice (10 runs per model), with a rotating validation fold for early stopping and temperature scaling, and McNemar tests on the first repetition. The four representations are:
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Representation} & \textbf{Dim.} & \textbf{Description} \\
+\midrule
+One-hand detector & 63 & MediaPipe \texttt{num\_hands=1}, as in Weeks~1--6 \\
+Dominant slot & 63 & Slot~0 of the two-hand tracker only \\
+Two hands & 126 & Both hands, each normalized independently \\
+Two hands + relative & 126 & Two hands plus inter-hand displacement (proposed) \\
+\bottomrule
+\end{tabular}
+\end{center}
+Comparing adjacent rows separates three effects: tracking the right hand, seeing the second hand's shape, and seeing where the hands are relative to each other. All seven classifiers and the calibrated five-model ensemble use the Week~6 training recipe without changes. The folds are identical across representations, so paired tests between representations are valid.
+
+\subsection*{5. Live demo and deployment}
+\texttt{scripts/demo\_webcam.py} now runs in two-hand mode by default (\texttt{--num\_hands 2}). It draws both skeletons in different colors, shows a hands-detected counter, and holds the last pose of a briefly missing hand for up to six frames. Fixing the demo also exposed a mismatch with training. The demo flipped the camera frame \emph{before} landmark extraction, while the training videos are unflipped. Live $x$-coordinates and handedness were therefore mirrored relative to training. Landmarks are now extracted from the raw frame, and only the display is mirrored. Final two-hand checkpoints for all seven models are trained on the fixed split and saved in \texttt{models/week7/}.
+
+\subsection*{6. Results}
+
+\paragraph{Perception.}
+Table~\ref{tab:perception} scores each detector configuration against the ground-truth wrists of the 65 two-handed clips.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Detector} & \textbf{Slot 0 = dominant} & \textbf{Slot accuracy} & \textbf{Identity swaps} & \textbf{MediaPipe ms/frame} \\
+\midrule
+One hand (Weeks 1--6) & 56.6\% & -- & -- & 23.61 \\
+Two hands, detection order & 56.2\% & 56.2\% & 707 & 27.57 \\
+\textbf{Two hands, tracking (ours)} & \textbf{98.4\%} & \textbf{98.4\%} & \textbf{0} & 27.98 \\
+\bottomrule
+\end{tabular}
+\caption{Hand identity on two-handed clips. ``Slot 0 = dominant'' is the fraction of frames in which the first slot holds the true dominant hand. ``Slot accuracy'' and ``swaps'' are computed on frames where both hands are detected. Both hands are detected in 94.8\% of two-handed frames.}
+\label{tab:perception}
+\end{table}
+
+\textit{[Cross-validation, significance, and deployment results will be added when the full experiment finishes.]}
+
+\section*{Challenges and Issues}
+\begin{itemize}
+    \item \textbf{Unreliable handedness.} Our first two-hand design trusted MediaPipe's handedness label. Probing the detector showed that it labels both synthetic hands ``Right'' and returns them in a changing order. The tracking-based assignment fixes this, but real webcam footage may show other failure cases, such as crossing hands or one hand occluding the other. These will need testing on real video.
+    \item \textbf{Per-hand normalization removes relative position.} Wrist-centering each hand independently made the 126-D input blind to how the hands move relative to each other. Reusing the always-zero wrist slot recovered this information without changing the tensor shape or any model.
+    \item \textbf{Hidden bugs in older code.} Building the two-hand benchmark exposed three older defects: the unused random seed in the Week~1 generator, the process-dependent \texttt{hash()}, and the mirrored landmarks in the webcam demo. All three are fixed for Week~7. The Week~1--6 benchmark and its cached trajectories were left unchanged, so earlier results remain reproducible.
+    \item \textbf{Synthetic data.} The benchmark is rendered rather than recorded, and its two-hand patterns are simplified. The results show that the pipeline uses the second hand correctly. They do not yet measure accuracy on real signers.
+    \item \textbf{No \LaTeX{} toolchain on the development machine.} This report was written by hand and has not been compiled locally.
+\end{itemize}
+
+\section*{Next Steps}
+\begin{itemize}
+    \item \textbf{Real two-hand video:} Evaluate slot tracking and the two-hand models on recorded WLASL clips of the two-handed glosses, including crossing and occluding hands.
+    \item \textbf{Ensemble in the live demo:} Carried over from Week~6. Integrate the calibrated ONNX ensemble into the webcam demo and measure end-to-end two-hand latency directly.
+    \item \textbf{Hand-to-hand contact features:} Add fingertip-to-palm distances between the hands for base-hand signs such as \textit{book} and \textit{school}.
+    \item \textbf{Fixing the graph models:} Carried over from Week~6. Keep per-joint features through the temporal layers now that the graph spans 42 joints.
+\end{itemize}
+
+\section*{Questions or Feedback Needed}
+\begin{enumerate}
+    \item \textbf{Dominant hand convention:} The pipeline assumes a right-handed signer. Should left-handed signers be supported by mirroring the input, or is a per-user dominant-hand setting preferred?
+    \item \textbf{Evaluation data:} Is it acceptable to keep the synthetic two-hand benchmark as the main controlled testbed while adding a smaller set of real WLASL clips for validation, or should the final evaluation use only real video?
+\end{enumerate}
+
+\section*{Team Contributions}
+This is an individual course project directed and evaluated by \textbf{Ahmad Nakhala}. Week~7 contributions include:
+\begin{itemize}
+    \item the tracking-based two-hand slot assignment and per-hand interpolation;
+    \item the inter-hand displacement encoding;
+    \item the two-hand synthetic benchmark with ground-truth wrists;
+    \item the four-way representation study in \texttt{scripts/run\_week7\_pipeline.py};
+    \item the two-hand webcam demo and its mirroring fix;
+    \item 20 new unit tests in \texttt{tests/test\_week7\_two\_hand.py}. All 51 tests of Weeks~2--7 pass.
+\end{itemize}
+An AI coding assistant was used as a pair-programming tool for implementation scaffolding, debugging, test generation, and \LaTeX{} formatting. Experiment design, interpretation of results, and final reporting remain the responsibility of the author.
+
+\bibliographystyle{plain}
+\bibliography{bibliography}
+
+\end{document}

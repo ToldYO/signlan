@@ -41,6 +41,8 @@ class ASLKeypointAugmentation:
         T, D = trajectory.shape
         num_pts = D // 3
         coords = trajectory.reshape(T, num_pts, 3).copy()
+        # An absent hand is encoded as all zeros; augmenting it would turn "no hand" into noise.
+        absent = np.all(coords.reshape(T, -1, 21, 3) == 0, axis=(2, 3)) if num_pts % 21 == 0 else None
 
         # 1. Coordinate Jitter (Sensor noise simulation)
         if self.enable_jitter and self.jitter_std > 0:
@@ -64,6 +66,11 @@ class ASLKeypointAugmentation:
 
             # Apply rotation per landmark per frame
             coords = np.matmul(coords, rot_matrix.T)
+
+        if absent is not None and absent.any():
+            hands = coords.reshape(T, -1, 21, 3)
+            hands[absent] = 0.0
+            coords = hands.reshape(T, num_pts, 3)
 
         return coords.reshape(T, D).astype(np.float32)
 
@@ -133,10 +140,15 @@ def create_dataloaders(
     num_hands: int = 1,
     target_frames: int = 30,
     num_workers: int = 0,
+    is_preprocessed: bool = False,
+    augmentation: Optional[ASLKeypointAugmentation] = None,
 ) -> Dict[str, DataLoader]:
     """
     Builds PyTorch DataLoaders for train, validation, and test splits.
     Batches have shape (batch_size, 30, 21 * num_hands * 3).
+    Pass is_preprocessed=True for sequences already produced by preprocess_sequence
+    (required for two-hand sequences with inter-hand encoding, which is not idempotent).
+    augmentation overrides the default training augmentation (jitter, scale, rotation).
     """
     train_traj, train_labels = train_data
     train_dataset = ASLKeypointDataset(
@@ -144,7 +156,9 @@ def create_dataloaders(
         labels=train_labels,
         target_frames=target_frames,
         num_hands=num_hands,
+        is_preprocessed=is_preprocessed,
         augment=True,
+        augmentation_cfg=augmentation,
     )
 
     loaders = {
@@ -164,6 +178,7 @@ def create_dataloaders(
             labels=val_labels,
             target_frames=target_frames,
             num_hands=num_hands,
+            is_preprocessed=is_preprocessed,
             augment=False,
         )
         loaders["val"] = DataLoader(
@@ -181,6 +196,7 @@ def create_dataloaders(
             labels=test_labels,
             target_frames=target_frames,
             num_hands=num_hands,
+            is_preprocessed=is_preprocessed,
             augment=False,
         )
         loaders["test"] = DataLoader(

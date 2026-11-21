@@ -1,9 +1,16 @@
 """
-Interactive Real-Time Webcam ASL Keypoint Visualizer & Dynamic Recognition Demo.
-Captures live frames from a monocular webcam, tracks 21 3D hand landmarks via MediaPipe,
-normalizes coordinates (wrist-centered, MCP-scaled), buffers a 30-frame temporal window,
-and classifies dynamic gestures in real time using Week 3 Deep Models (BiGRU / 1D-TCN)
-or Week 2 ML Baselines (Random Forest / SVC).
+Real-time webcam ASL recognition demo (Week 9).
+
+How to use it:
+  1. Sit so that your face, both shoulders and your hands are in view.
+  2. Start with your hands down (out of view or in your lap).
+  3. Raise your hands, make ONE sign, and lower your hands again.
+  4. The recognized word appears when your hands are down.
+
+A sign is recognized once, as a whole, after it has ended. Hands and body are tracked with
+MediaPipe on the unflipped camera frame (as in the training videos); only the displayed
+image is mirrored. The models are the Week 9 models trained on real WLASL clips, plus
+your own recordings if you made any with scripts/record_samples.py.
 """
 
 import os
@@ -11,25 +18,16 @@ import sys
 import time
 import argparse
 import collections
-import logging
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Any, Dict, List, Optional
 import numpy as np
 import cv2
-import torch
 
 # Ensure project root is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.keypoint_extractor import MediaPipeKeypointExtractor
-from src.preprocessor import preprocess_sequence
-from src.feature_extraction import extract_trajectory_features_single
-from src.baselines import ASLBaselineBenchmarks
-from src.data_ingestion import load_vocabulary
-from src.models import (AdaptiveMotionSTGCNClassifier, BiGRUClassifier,
-                        TemporalConvNet, STGCNClassifier, TransformerClassifier)
-
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+from src.body_extractor import L_SHOULDER, NOSE, R_SHOULDER, SignLandmarkExtractor
+from src.live_recognizer import SignRecognizer, SignSegmenter
+from src.sign_features import REST_LINE
 
 # Landmark connection lines for skeleton rendering
 HAND_CONNECTIONS = [
@@ -41,238 +39,209 @@ HAND_CONNECTIONS = [
     (5, 9), (9, 13), (13, 17),             # Palm MCP base
 ]
 
+# Skeleton line color per hand slot (signer's right, signer's left)
+HAND_COLORS = [(0, 230, 255), (255, 120, 220)]
+WINDOW_TITLE = "ASL Real-Time Recognition (Week 9)"
 
-def draw_skeleton(frame: np.ndarray, landmarks_norm: np.ndarray) -> np.ndarray:
+
+def draw_skeleton(
+    frame: np.ndarray, landmarks_norm: np.ndarray, mirrored: bool = False, color=(0, 230, 255),
+) -> np.ndarray:
     """
     Renders 21 hand landmarks and connection lines over the video frame.
     landmarks_norm: (21, 3) in [0, 1] normalized screen space.
+    mirrored: True if the frame is displayed flipped relative to the landmarks.
     """
     h, w, _ = frame.shape
     px_coords = []
     for lm in landmarks_norm:
-        cx, cy = int(lm[0] * w), int(lm[1] * h)
-        px_coords.append((cx, cy))
+        x = 1.0 - lm[0] if mirrored else lm[0]
+        px_coords.append((int(x * w), int(lm[1] * h)))
 
-    # Draw connection lines
     for p1, p2 in HAND_CONNECTIONS:
-        cv2.line(frame, px_coords[p1], px_coords[p2], (0, 230, 255), 2)
-
-    # Draw landmark joints
+        cv2.line(frame, px_coords[p1], px_coords[p2], color, 2)
     for idx, (cx, cy) in enumerate(px_coords):
-        color = (0, 255, 100) if idx in [0, 9] else (255, 100, 0)
-        radius = 5 if idx in [0, 9] else 3
-        cv2.circle(frame, (cx, cy), radius, color, -1)
-
+        joint_color = (0, 255, 100) if idx in [0, 9] else (255, 100, 0)
+        cv2.circle(frame, (cx, cy), 5 if idx in [0, 9] else 3, joint_color, -1)
     return frame
 
 
-def load_inference_model(
-    model_type: str,
-    vocab: List[str],
-    checkpoint_path: Optional[str] = None,
-    device: Optional[torch.device] = None,
-):
-    """Loads either a PyTorch deep sequence model or a Scikit-Learn baseline."""
-    dev = device or torch.device("cpu")
-    num_classes = len(vocab)
+def draw_tracking(frame: np.ndarray, detection: Dict[str, Any], segmenter: SignSegmenter) -> None:
+    """Draws the tracked hands, the body anchor points and the rest line on a mirrored frame."""
+    h, w, _ = frame.shape
+    aspect = detection["aspect"]
+    for slot in range(2):
+        if detection["presence"][slot]:
+            hand = detection["hands"][slot].copy()
+            hand[:, 0] /= aspect  # back to [0, 1] screen coordinates
+            draw_skeleton(frame, hand, mirrored=True, color=HAND_COLORS[slot])
+    if detection["body_ok"]:
+        for index in (NOSE, L_SHOULDER, R_SHOULDER):
+            x, y = detection["body"][index]
+            cv2.circle(frame, (int((1.0 - x / aspect) * w), int(y * h)), 6, (120, 255, 120), 2)
+    body = segmenter.body_frame()
+    if body is not None:
+        # Whichever is higher on screen: the rest line on the body or the floor of the frame
+        rest_y = int(min(body[0][1] + REST_LINE * body[1], segmenter.frame_floor) * h)
+        if rest_y < h:
+            cv2.line(frame, (0, rest_y), (w, rest_y), (0, 200, 255), 1)
+            cv2.putText(frame, "drop your hands below this line to finish a sign", (w - 400, rest_y - 6),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 200, 255), 1)
 
-    if model_type == "bigru":
-        path = checkpoint_path or "models/bigru_best.pth"
-        if not os.path.exists(path):
-            logger.warning(f"BiGRU checkpoint {path} not found.")
-            return None, "pytorch"
-        model = BiGRUClassifier(input_dim=63, num_classes=num_classes, hidden_dim=128)
-        ckpt = torch.load(path, map_location=dev)
-        state_dict = ckpt.get("model_state_dict", ckpt)
-        model.load_state_dict(state_dict)
-        model.to(dev)
-        model.eval()
-        logger.info(f"Loaded BiGRU model from {path}")
-        return model, "pytorch"
 
-    elif model_type == "tcn":
-        path = checkpoint_path or "models/tcn_best.pth"
-        if not os.path.exists(path):
-            logger.warning(f"1D-TCN checkpoint {path} not found.")
-            return None, "pytorch"
-        model = TemporalConvNet(input_dim=63, num_classes=num_classes)
-        ckpt = torch.load(path, map_location=dev)
-        state_dict = ckpt.get("model_state_dict", ckpt)
-        model.load_state_dict(state_dict)
-        model.to(dev)
-        model.eval()
-        logger.info(f"Loaded 1D-TCN model from {path}")
-        return model, "pytorch"
+def draw_hud(
+    frame: np.ndarray, model_name: str, fps: float, status: str, status_color,
+    result: Optional[Dict[str, Any]], min_confidence: float, history: List[str], live: bool = False,
+) -> None:
+    """live=True marks `result` as a running guess for a sign that is still being made."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    h, w, _ = frame.shape
+    cv2.rectangle(frame, (10, 10), (360, 200), (20, 20, 20), -1)
+    cv2.rectangle(frame, (10, 10), (360, 200), (0, 255, 200), 2)
+    cv2.putText(frame, f"Model: {model_name.upper()}", (20, 32), font, 0.5, (255, 255, 255), 1)
+    cv2.putText(frame, f"FPS: {fps:.1f}", (270, 32), font, 0.5, (0, 255, 200), 1)
+    cv2.putText(frame, status, (20, 56), font, 0.5, status_color, 1)
 
-    elif model_type in {"stgcn", "transformer", "adaptive_motion_stgcn"}:
-        path = checkpoint_path or f"models/{model_type}_best.pth"
-        if not os.path.exists(path):
-            logger.warning(f"{model_type} checkpoint {path} not found.")
-            return None, "pytorch"
-        model_class = {"stgcn": STGCNClassifier, "transformer": TransformerClassifier,
-                       "adaptive_motion_stgcn": AdaptiveMotionSTGCNClassifier}[model_type]
-        model = model_class(input_dim=63, num_classes=num_classes)
-        ckpt = torch.load(path, map_location=dev)
-        model.load_state_dict(ckpt.get("model_state_dict", ckpt))
-        model.to(dev).eval()
-        logger.info(f"Loaded {model_type} model from {path}")
-        return model, "pytorch"
+    if result is not None:
+        sure = result["confidence"] >= min_confidence
+        label = "So far it looks like:" if live else ("Sign:" if sure else "Not sure. Best guess:")
+        word_color = (200, 200, 200) if live else ((0, 255, 255) if sure else (0, 165, 255))
+        cv2.putText(frame, label, (20, 82), font, 0.5, (180, 180, 180), 1)
+        cv2.putText(frame, result["word"].upper(), (20, 116), font, 1.0, word_color, 2)
+        cv2.putText(frame, f"Conf: {result['confidence']*100:.0f}%", (20, 140), font, 0.5, (255, 200, 0), 1)
+        y = 160
+        for name, score in result["top"][1:3]:
+            cv2.putText(frame, f"{name}: {score*100:.0f}%", (20, y), font, 0.45, (170, 170, 170), 1)
+            y += 16
 
-    elif model_type == "random_forest":
-        path = checkpoint_path or "models/random_forest_baseline.joblib"
-        if not os.path.exists(path):
-            logger.warning(f"Random Forest model {path} not found.")
-            return None, "sklearn"
-        model = ASLBaselineBenchmarks.load_model(path)
-        logger.info(f"Loaded Random Forest baseline from {path}")
-        return model, "sklearn"
-
-    elif model_type == "svc":
-        path = checkpoint_path or "models/svc_baseline.joblib"
-        if not os.path.exists(path):
-            logger.warning(f"SVC model {path} not found.")
-            return None, "sklearn"
-        model = ASLBaselineBenchmarks.load_model(path)
-        logger.info(f"Loaded SVC baseline from {path}")
-        return model, "sklearn"
-
-    else:
-        raise ValueError(f"Unknown model type: {model_type}")
+    if history:
+        cv2.rectangle(frame, (0, h - 34), (w, h), (20, 20, 20), -1)
+        cv2.putText(frame, " ".join(history), (12, h - 11), font, 0.6, (255, 255, 255), 1)
 
 
 def run_webcam_demo(
-    model_type: str = "bigru",
-    checkpoint_path: Optional[str] = None,
-    vocab_path: str = "config/vocabulary.json",
+    model: Optional[str] = None,
     cam_index: int = 0,
-):
-    print("=" * 65)
-    print(f"      REAL-TIME ASL RECOGNITION DEMO [{model_type.upper()}]")
-    print("=" * 65)
+    video: Optional[str] = None,
+    min_confidence: float = 0.35,
+    headless: bool = False,
+    model_dir: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Runs the demo on a camera (or a video file); returns the recognized signs."""
+    if model_dir is None:
+        # The newest trained models: Week 10 (WLASL + ASL Citizen), else Week 9 (WLASL only)
+        model_dir = next((d for d in ("models/week10", "models/week9")
+                          if os.path.exists(os.path.join(d, "best_model.json"))), "models/week9")
+    recognizer = SignRecognizer(model_dir)
+    print(f"Models: {model_dir}")
+    candidates = recognizer.candidates
+    model = model or recognizer.default
+    if model not in candidates:
+        raise ValueError(f"Unknown model '{model}'. Available: {', '.join(candidates)}")
 
-    vocab = load_vocabulary(vocab_path)
-    device = torch.device("cpu")
-    model, backend = load_inference_model(model_type, vocab, checkpoint_path, device)
+    print("=" * 65)
+    print(f"      REAL-TIME ASL RECOGNITION DEMO [{model.upper()}]")
+    print("=" * 65)
+    print("Hands down -> raise your hands -> make one sign -> hands down.")
+    print("Controls: 'q' quit | 'm' next model | SPACE finish the sign now | 'c' clear the word list")
 
-    cap = cv2.VideoCapture(cam_index)
+    cap = cv2.VideoCapture(video if video else cam_index)
     if not cap.isOpened():
-        print(f"Error: Could not open camera device {cam_index}. Exiting demo.")
-        return
+        print(f"Error: Could not open {'video ' + video if video else f'camera device {cam_index}'}. Exiting demo.")
+        return []
+    video_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
 
-    extractor = MediaPipeKeypointExtractor(num_hands=1)
-    buffer_len = 30
-    frame_buffer = collections.deque(maxlen=buffer_len)
-
+    extractor = SignLandmarkExtractor(pose_every=2)
+    # On a camera, hands at the bottom edge of the picture count as down (see SignSegmenter).
+    segmenter = SignSegmenter(frame_floor=1.0 if video else 0.9)
     fps_history = collections.deque(maxlen=20)
-    current_prediction = "Waiting for gesture..."
-    top_5_candidates = []
-    confidence = 0.0
+    result: Optional[Dict[str, Any]] = None
+    preview: Optional[Dict[str, Any]] = None
+    recognized: List[Dict[str, Any]] = []
+    history: collections.deque = collections.deque(maxlen=8)
+    frame_index = 0
 
-    print("\nControls:")
-    print("  - Press 'q' to exit")
-    print("  - Press 'm' to cycle models (BiGRU -> TCN -> RF -> SVC)")
-
-    models_cycle = ["bigru", "tcn", "random_forest", "svc"]
-    current_model_idx = models_cycle.index(model_type) if model_type in models_cycle else 0
+    def finish(clip) -> None:
+        nonlocal result
+        outcome = recognizer.classify(clip, model) if clip is not None else None
+        if outcome is None:
+            return  # too short or no raised hand: keep the previous result on screen
+        result = outcome
+        recognized.append(outcome)
+        if outcome["confidence"] >= min_confidence:
+            history.append(outcome["word"].upper())
+        print(f"  {outcome['word']:<10} {outcome['confidence']*100:5.1f}%   "
+              f"(next: {', '.join(f'{n} {s*100:.0f}%' for n, s in outcome['top'][1:3])})")
 
     while True:
         t0 = time.perf_counter()
         ret, frame = cap.read()
         if not ret:
             break
+        frame_index += 1
 
-        # Flip horizontally for natural mirror feel
+        # Track on the unflipped frame (as in training); display it mirrored
+        detection = extractor.detect(frame)
+        timestamp = frame_index / video_fps if video else t0
+        finish(segmenter.update(detection, timestamp))
+
+        if headless:
+            continue
+
+        # Running guess while the sign is still being made, refreshed every few frames
+        if not segmenter.signing:
+            preview = None
+        elif frame_index % 4 == 0:
+            partial = segmenter.partial_clip()
+            preview = recognizer.classify(partial, model) if partial is not None else preview
+        fps_history.append(1.0 / max(1e-5, time.perf_counter() - t0))
+
         frame = cv2.flip(frame, 1)
-        h, w, _ = frame.shape
-
-        # Extract 21 landmarks
-        kp = extractor.extract_from_frame(frame)
-
-        if kp is not None:
-            # Draw skeleton
-            frame = draw_skeleton(frame, kp)
-            frame_buffer.append(kp.reshape(-1))
+        draw_tracking(frame, detection, segmenter)
+        if segmenter.signing:
+            status, color = "SIGNING... drop your hands to finish", (80, 80, 255)
+        elif segmenter.body_frame() is None:
+            status, color = "Show your face and shoulders", (0, 165, 255)
         else:
-            # Occluded/missing frame: pad with previous frame
-            if len(frame_buffer) > 0:
-                frame_buffer.append(frame_buffer[-1])
+            status, color = "READY: raise your hands and sign", (120, 255, 120)
+        draw_hud(frame, model, sum(fps_history) / len(fps_history), status, color,
+                 preview if segmenter.signing else result, min_confidence, list(history), live=segmenter.signing)
 
-        # If 30 frames are ready, run real-time inference
-        if len(frame_buffer) == buffer_len and model is not None:
-            seq_array = np.array(frame_buffer, dtype=np.float32)  # (30, 63)
-            # Spatial normalization & temporal resample
-            norm_seq = preprocess_sequence(seq_array, target_frames=30, num_hands=1)
-
-            if backend == "pytorch":
-                tensor_in = torch.from_numpy(norm_seq).float().unsqueeze(0).to(device)  # (1, 30, 63)
-                with torch.no_grad():
-                    logits = model(tensor_in)
-                    probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
-            else:
-                # Scikit-Learn (extract 714 kinematic trajectory features)
-                feat = extract_trajectory_features_single(norm_seq).reshape(1, -1)
-                if hasattr(model, "predict_proba"):
-                    probs = model.predict_proba(feat)[0]
-                else:
-                    pred_idx = int(model.predict(feat)[0])
-                    probs = np.zeros(len(vocab))
-                    probs[pred_idx] = 1.0
-
-            top_idx = int(np.argmax(probs))
-            confidence = float(probs[top_idx])
-            current_prediction = vocab[top_idx] if top_idx < len(vocab) else f"Class {top_idx}"
-
-            # Top 5 candidates
-            top_5_ids = np.argsort(probs)[-5:][::-1]
-            top_5_candidates = [(vocab[i] if i < len(vocab) else f"C{i}", float(probs[i])) for i in top_5_ids]
-
-        # Compute FPS
-        t1 = time.perf_counter()
-        fps_val = 1.0 / max(1e-5, (t1 - t0))
-        fps_history.append(fps_val)
-        avg_fps = sum(fps_history) / len(fps_history)
-
-        # UI Overlay HUD
-        cv2.rectangle(frame, (10, 10), (330, 190), (20, 20, 20), -1)
-        cv2.rectangle(frame, (10, 10), (330, 190), (0, 255, 200), 2)
-
-        cv2.putText(frame, f"Model: {model_type.upper()}", (20, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
-        cv2.putText(frame, f"FPS: {avg_fps:.1f}", (180, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 200), 2)
-        cv2.putText(frame, f"Buffer: {len(frame_buffer)}/{buffer_len}", (20, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1)
-
-        cv2.putText(frame, "Predicted Sign:", (20, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1)
-        cv2.putText(frame, current_prediction.upper(), (20, 108), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (0, 255, 255), 2)
-
-        if confidence > 0.0:
-            cv2.putText(frame, f"Conf: {confidence*100:.1f}%", (20, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 200, 0), 1)
-
-        # Top 3 candidates display
-        if top_5_candidates:
-            y_start = 152
-            for name, score in top_5_candidates[:3]:
-                cv2.putText(frame, f"{name}: {score*100:.1f}%", (20, y_start), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (170, 170, 170), 1)
-                y_start += 16
-
-        cv2.imshow("ASL Real-Time Recognition HUD (Week 3)", frame)
+        cv2.imshow(WINDOW_TITLE, frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
         elif key == ord('m'):
-            current_model_idx = (current_model_idx + 1) % len(models_cycle)
-            model_type = models_cycle[current_model_idx]
-            model, backend = load_inference_model(model_type, vocab, None, device)
-            print(f"Switched model to: {model_type.upper()}")
+            model = candidates[(candidates.index(model) + 1) % len(candidates)]
+            result = None
+            print(f"Switched model to: {model.upper()}")
+        elif key == ord(' '):
+            finish(segmenter.flush())
+        elif key == ord('c'):
+            history.clear()
+            result = None
 
+    finish(segmenter.flush())
     cap.release()
     extractor.close()
-    cv2.destroyAllWindows()
+    if not headless:
+        cv2.destroyAllWindows()
+    return recognized
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Real-Time Webcam ASL Recognition HUD")
-    parser.add_argument("--model_type", type=str, default="bigru", choices=["bigru", "tcn", "stgcn", "transformer", "adaptive_motion_stgcn", "random_forest", "svc"])
-    parser.add_argument("--checkpoint", type=str, default=None)
+    parser = argparse.ArgumentParser(description="Real-Time Webcam ASL Recognition (Week 9 models)")
+    parser.add_argument("--model_type", type=str, default=None,
+                        help="bigru, tcn, transformer, stgcn, adaptive_motion_stgcn, random_forest, svc or ensemble "
+                             "(default: the model selected by the Week 9 evaluation)")
     parser.add_argument("--cam", type=int, default=0)
+    parser.add_argument("--video", type=str, default=None, help="Run on a video file instead of the camera")
+    parser.add_argument("--min_confidence", type=float, default=0.35,
+                        help="Below this confidence the word is shown as a guess and not added to the word list")
+    parser.add_argument("--headless", action="store_true", help="No window; print the recognized signs only")
+    parser.add_argument("--model_dir", type=str, default=None,
+                        help="Trained models to load (default: models/week10 if it exists, else models/week9)")
     args = parser.parse_args()
 
-    run_webcam_demo(model_type=args.model_type, checkpoint_path=args.checkpoint, cam_index=args.cam)
+    run_webcam_demo(model=args.model_type, cam_index=args.cam, video=args.video,
+                    min_confidence=args.min_confidence, headless=args.headless, model_dir=args.model_dir)

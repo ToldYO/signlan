@@ -1,0 +1,84 @@
+{
+  "candidate": "ensemble",
+  "vocabulary": [
+    "hello",
+    "thank you",
+    "please",
+    "yes",
+    "no",
+    "sorry",
+    "goodbye",
+    "drink",
+    "eat / food",
+    "help",
+    "want",
+    "like",
+    "stop",
+    "go",
+    "see",
+    "come",
+    "need",
+    "water",
+    "friend",
+    "family",
+    "house",
+    "school",
+    "book",
+    "computer",
+    "good",
+    "bad",
+    "happy",
+    "sad",
+    "more"
+  ],
+  "models": {
+    "bigru": {
+      "path": "models/week10/bigru.pth",
+      "temperature": 0.9130894541740417,
+      "parameters": 597277
+    },
+    "tcn": {
+      "path": "models/week10/tcn.pth",
+      "temperature": 0.8069297075271606,
+      "parameters": 695645
+    },
+    "transformer": {
+      "path": "models/week10/transformer.pth",
+      "temperature": 1.0217245817184448,
+      "parameters": 433437
+    },
+    "stgcn": {
+      "path": "models/week10/stgcn.pth",
+      "temperature": 0.8082045316696167,
+      "parameters": 68573
+    },
+    "adaptive_motion_stgcn": {
+      "path": "models/week10/adaptive_motion_stgcn.pth",
+      "temperature": 0.8017306327819824,
+      "parameters": 82721
+    },
+    "random_forest": {
+      "path": "models/week10/random_forest.joblib",
+      "temperature": 1.0
+    },
+    "svc": {
+      "path": "models/week10/svc.joblib",
+      "temperature": 1.0
+    }
+  },
+  "ensemble_members": [
+    "bigru",
+    "tcn",
+    "transformer",
+    "stgcn",
+    "adaptive_motion_stgcn"
+  ],
+  "fusion": "mean of temperature-scaled probabilities",
+  "features": "body-anchored (30, 126), src.sign_features.build_features",
+  "training_clips": {
+    "asl_citizen": 972,
+    "wlasl": 149,
+    "user": 0
+  },
+  "signer_independent_top_1": 0.9308652988403211
+}

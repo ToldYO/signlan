@@ -7,6 +7,12 @@ import logging
 import numpy as np
 import torch
 
+if sys.platform == "win32":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from src.data_ingestion import load_vocabulary, generate_benchmark_dataset
 from src.dataset import create_dataloaders

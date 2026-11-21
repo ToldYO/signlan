@@ -1,0 +1,261 @@
+\documentclass{article}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{Progress Report -- Week 6\\
+\large Cross-Validated Evaluation, Calibrated Ensembling, and Deployment Verification for Dynamic ASL Recognition}
+\author{Ahmad Nakhala\\
+\texttt{aalnakha@emich.edu}\\
+\vspace{0.3em}
+\normalsize Code Repository: \url{https://github.com/ToldYO/signlan}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section*{Project Overview}
+This project develops a low-latency, privacy-preserving dynamic American Sign Language (ASL) recognizer from monocular hand-keypoint trajectories. Instead of classifying raw RGB video, the pipeline extracts MediaPipe hand landmarks, wrist-centers and scale-normalizes them, resamples each gesture to $T=30$ frames, and classifies the resulting coordinate sequence. Weeks~1--3 established the perception stack, kinematic preprocessing, classical baselines (Random Forest and SVC), a bidirectional GRU with temporal attention, and a dilated 1D temporal convolutional network (TCN) \cite{bai2018empirical}. Week~4 added an anatomical ST-GCN \cite{yan2018spatial}, a lightweight Transformer, and an ONNX export path. Week~5 added a motion-aware adaptive ST-GCN, temperature calibration, and robustness tests.
+
+Every result reported so far was measured on a single fixed split with only 30 test clips (one per gloss). On such a small test set, one additional correct prediction changes Top-1 accuracy by 3.3 percentage points, so architectural comparisons between weeks were not statistically reliable. \textbf{Week~6} therefore focuses on evaluation quality and deployment readiness:
+\begin{enumerate}
+    \item \textbf{Repeated stratified cross-validation} of all seven classifiers over the complete 150-clip benchmark, with mean, standard deviation, and bootstrap confidence intervals.
+    \item \textbf{A calibrated late-fusion ensemble} of the five deep models, evaluated with paired significance tests.
+    \item \textbf{Deployment verification} comparing PyTorch FP32, ONNX Runtime FP32, and ONNX Runtime dynamic INT8 in latency, model size, and prediction agreement.
+\end{enumerate}
+The implementation is contained in \texttt{src/evaluation.py}, \texttt{src/export.py}, and \texttt{scripts/run\_week6\_pipeline.py}.
+
+\section*{Repeated Stratified Cross-Validation}
+The benchmark contains $N=150$ clips with exactly five clips for each of the $C=30$ glosses. Within each gloss, the five clips are shuffled and assigned to five folds. For fold $k\in\{0,\dots,4\}$, fold $k$ is the test set, fold $(k+1)\bmod 5$ is the validation set, and the remaining three folds form the training set. Every split therefore preserves the original 90/30/30 proportions (three training clips, one validation clip, and one test clip per gloss), and every clip is tested exactly once per repetition. The procedure is repeated with $R=2$ different shuffling seeds, giving $5\times2=10$ independent training runs per model.
+
+For a metric $m$ measured on folds $m_1,\dots,m_{10}$, we report the mean and sample standard deviation
+\[
+\bar{m}=\frac{1}{10}\sum_{i=1}^{10} m_i,\qquad
+s=\sqrt{\frac{1}{9}\sum_{i=1}^{10}(m_i-\bar{m})^2}.
+\]
+In addition, the out-of-fold predictions of all folds are pooled, so that every one of the 150 clips receives a prediction from a model that never saw it during training. A 95\% percentile bootstrap confidence interval for Top-1 accuracy is computed by resampling these 150 clips 2{,}000 times \cite{efron1994introduction}.
+
+All deep models use the Week~3 training recipe without modification: AdamW ($\eta=1.5\times10^{-3}$), cosine annealing, label smoothing ($\epsilon=0.05$), kinematic augmentations, gradient clipping, a maximum of 45 epochs, and early stopping on the validation fold (patience 15). The classical baselines use the Week~2 714-dimensional trajectory features.
+
+\section*{Calibrated Late-Fusion Ensemble}
+The BiGRU, TCN, ST-GCN, Transformer, and adaptive ST-GCN have different inductive biases (recurrence, dilated convolution, graph structure, and self-attention), so their errors are not expected to coincide. We combine them by averaging calibrated class probabilities. For model $j$ with logits $z_j(x)$ and temperature $T_j$ fitted on the validation fold \cite{guo2017calibration},
+\[
+p_{\text{ens}}(y=c\mid x)=\frac{1}{5}\sum_{j=1}^{5}\operatorname{softmax}\!\left(\frac{z_j(x)}{T_j}\right)_c.
+\]
+Temperature scaling is required before averaging: models trained with label smoothing produce softmax distributions with very different sharpness, and an uncalibrated average would be dominated by whichever model is most confident rather than most accurate. The ensemble members and their equal weights were fixed before any results were inspected, so no test-fold information is used for model selection.
+
+\section*{Paired Significance Testing}
+Because all models are evaluated on exactly the same clips, differences in accuracy can be tested with the exact McNemar test \cite{dietterich1998approximate}. Let $b$ be the number of clips that model $A$ classifies correctly and model $B$ classifies incorrectly, and $c$ the reverse. Under the null hypothesis that both models have the same error rate, $b\sim\operatorname{Binomial}(b+c,\tfrac12)$, and the two-sided $p$-value follows from the binomial distribution. The test uses the pooled out-of-fold predictions of the first repetition, so each of the 150 clips appears exactly once.
+
+\section*{Deployment Verification Path}
+The Week~4 ONNX export used PyTorch's newer graph-capture exporter. During Week~6 verification it became clear that this path ignored the dynamic batch axis for the BiGRU and Transformer, and wrote shape metadata that ONNX Runtime's INT8 quantizer rejected for every model. Three changes made all five deep models exportable and quantizable:
+\begin{itemize}
+    \item \texttt{export\_onnx\_model} now uses the TorchScript exporter, which honors the dynamic \texttt{batch} and \texttt{frames} axes.
+    \item PyTorch's fused Transformer inference kernel has no ONNX equivalent, so it is temporarily disabled while tracing and then restored.
+    \item The adaptive ST-GCN computed joint velocity with \texttt{torch.diff}, which has no ONNX operator. It is replaced by the mathematically identical shifted subtraction
+    \[
+    V_t = P_t - P_{\max(t-1,\,0)},
+    \]
+    which leaves existing checkpoints valid.
+\end{itemize}
+A new \texttt{ONNXRuntimeClassifier} wrapper runs an exported model on the CPU and plugs into the existing latency profiler. \texttt{compare\_with\_pytorch} reports the maximum absolute logit deviation and the Top-1 agreement between the PyTorch model and its ONNX version over all 150 benchmark sequences.
+
+\section*{Implementation Verification}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{p{0.34\linewidth}p{0.55\linewidth}}
+\toprule
+\textbf{Check} & \textbf{Verification}\\
+\midrule
+Fold construction & Train, validation, and test indices are disjoint; every clip is tested exactly once; every split holds exactly 3/1/1 clips per gloss.\\
+Statistics & Mean and sample standard deviation, bootstrap intervals, and McNemar discordant-pair counts match hand-computed values.\\
+Ensembling & Weighted probability averaging is normalized and rejects invalid weights.\\
+ONNX fidelity & The Transformer and adaptive ST-GCN, which previously failed to export, now run in ONNX Runtime with logit deviation below $10^{-4}$.\\
+Velocity rewrite & The shifted-subtraction velocity is identical to \texttt{torch.diff} with the first frame prepended.\\
+Regression safety & All Week~2--5 unit suites continue to pass (31 tests in total).\\
+\bottomrule
+\end{tabular}
+\caption{Automated implementation checks added for Week~6 (\texttt{tests/test\_week6\_evaluation.py}).}
+\end{table}
+
+\section*{Experimental Results}
+
+\subsection*{Cross-Validated Accuracy}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccccr}
+\toprule
+\textbf{Model} & \textbf{Top-1} & \textbf{Top-5} & \textbf{Macro F1} & \textbf{Top-1 95\% CI} & \textbf{Params} \\
+\midrule
+Random Forest & 55.00 $\pm$ 6.53\% & 85.33 $\pm$ 7.06\% & 47.66 $\pm$ 7.52\% & [48.7, 61.3] & N/A \\
+Kernel SVC & 20.00 $\pm$ 8.01\% & 43.33 $\pm$ 12.86\% & 13.77 $\pm$ 7.01\% & [15.0, 26.0] & N/A \\
+BiGRU + Attention & 60.00 $\pm$ 11.33\% & 91.33 $\pm$ 3.58\% & 52.91 $\pm$ 12.51\% & [53.0, 67.0] & 589,342 \\
+1D-TCN & 65.67 $\pm$ 9.56\% & 91.33 $\pm$ 6.13\% & 58.57 $\pm$ 11.92\% & [59.7, 72.0] & 679,774 \\
+ST-GCN & 17.00 $\pm$ 5.76\% & 61.33 $\pm$ 5.92\% & 9.47 $\pm$ 4.17\% & [12.3, 21.7] & 68,670 \\
+Transformer & 16.00 $\pm$ 6.44\% & 56.67 $\pm$ 5.44\% & 8.77 $\pm$ 4.49\% & [11.7, 20.7] & 425,502 \\
+Adaptive Motion ST-GCN & 18.67 $\pm$ 7.24\% & 65.67 $\pm$ 11.01\% & 12.24 $\pm$ 6.07\% & [14.0, 23.3] & 81,591 \\
+\midrule
+\textbf{Calibrated Ensemble} & \textbf{73.67 $\pm$ 6.93\%} & \textbf{94.67 $\pm$ 4.77\%} & \textbf{68.56 $\pm$ 8.32\%} & \textbf{[67.3, 79.7]} & 1,844,879 \\
+\bottomrule
+\end{tabular}
+\caption{Repeated stratified 5-fold cross-validation (5 folds $\times$ 2 repeats, 30 test clips per fold). Values are mean $\pm$ standard deviation over the 10 folds; the confidence interval is a bootstrap over the 150 pooled out-of-fold predictions. Chance-level Top-1 accuracy is 3.33\%.}
+\label{tab:cv}
+\end{table}
+
+\subsection*{Significance Tests}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Comparison} & \textbf{$b$ (first only correct)} & \textbf{$c$ (second only correct)} & \textbf{$p$-value} \\
+\midrule
+Ensemble vs.\ 1D-TCN & 16 & 10 & 0.327 \\
+Ensemble vs.\ BiGRU & 27 & 5 & $1.1\times10^{-4}$ \\
+Ensemble vs.\ Random Forest & 44 & 19 & 0.002 \\
+1D-TCN vs.\ Random Forest & 41 & 22 & 0.023 \\
+Ensemble vs.\ Adaptive Motion ST-GCN & 88 & 5 & $<10^{-19}$ \\
+\bottomrule
+\end{tabular}
+\caption{Exact McNemar tests on the 150 pooled out-of-fold predictions of the first repetition.}
+\label{tab:mcnemar}
+\end{table}
+
+\subsection*{Calibration}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{Mean temperature $T$} & \textbf{ECE before} & \textbf{ECE after} \\
+\midrule
+BiGRU + Attention & 0.48 & 28.99\% & \textbf{6.53\%} \\
+1D-TCN & 0.87 & 12.41\% & \textbf{10.82\%} \\
+ST-GCN & 0.50 & \textbf{4.81\%} & 5.99\% \\
+Transformer & 0.84 & \textbf{4.48\%} & 5.44\% \\
+Adaptive Motion ST-GCN & 0.46 & 7.55\% & \textbf{6.48\%} \\
+\bottomrule
+\end{tabular}
+\caption{Expected calibration error (10 bins) of pooled out-of-fold probabilities, averaged over both repetitions. $T<1$ indicates that the raw softmax was under-confident.}
+\label{tab:calibration}
+\end{table}
+
+\subsection*{Deployment Benchmark}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Model} & \textbf{Runtime} & \textbf{$p_{50}$} & \textbf{$p_{95}$} & \textbf{Size} & \textbf{Top-1 agreement} \\
+\midrule
+BiGRU + Attention & PyTorch FP32 & 8.46 ms & 11.26 ms & 2.25 MB & -- \\
+ & ONNX FP32 & 1.08 ms & 1.85 ms & 2.26 MB & 100.0\% \\
+ & ONNX INT8 & 1.68 ms & 1.97 ms & 2.00 MB & 100.0\% \\
+\midrule
+1D-TCN & PyTorch FP32 & 5.86 ms & 7.97 ms & 2.59 MB & -- \\
+ & ONNX FP32 & \textbf{0.70 ms} & \textbf{0.78 ms} & 2.60 MB & 100.0\% \\
+ & ONNX INT8 & 1.77 ms & 1.90 ms & 0.70 MB & 98.7\% \\
+\midrule
+ST-GCN & PyTorch FP32 & 1.30 ms & 1.53 ms & 0.26 MB & -- \\
+ & ONNX FP32 & 0.82 ms & 0.97 ms & 0.27 MB & 100.0\% \\
+ & ONNX INT8 & 0.72 ms & 1.04 ms & \textbf{0.09 MB} & 99.3\% \\
+\midrule
+Transformer & PyTorch FP32 & 0.98 ms & 1.46 ms & 1.62 MB & -- \\
+ & ONNX FP32 & 0.86 ms & 1.14 ms & 1.68 MB & 100.0\% \\
+ & ONNX INT8 & 0.93 ms & 1.23 ms & 0.55 MB & 98.0\% \\
+\midrule
+Adaptive Motion ST-GCN & PyTorch FP32 & 1.86 ms & 4.01 ms & 0.31 MB & -- \\
+ & ONNX FP32 & 0.74 ms & 1.00 ms & 0.32 MB & 100.0\% \\
+ & ONNX INT8 & 1.30 ms & 1.47 ms & 0.10 MB & 100.0\% \\
+\bottomrule
+\end{tabular}
+\caption{Single-sequence CPU inference latency (300 iterations, batch size 1) for the saved Week~3--5 checkpoints. Agreement is the fraction of the 150 benchmark sequences on which the ONNX model predicts the same gloss as the PyTorch model. PyTorch size is the parameter count $\times$ 4 bytes. ONNX FP32 maximum absolute logit deviation was $4.3\times10^{-6}$.}
+\label{tab:deployment}
+\end{table}
+
+\subsection*{Key Empirical Findings}
+\begin{enumerate}
+    \item \textbf{Single-split results were noisy:}
+    Fold-to-fold standard deviations of 6--11 percentage points show that Top-1 differences of less than about 20 points between earlier single-split results were within the noise. The 1D-TCN's Week~3 single-split accuracy (60.00\%) is consistent with its cross-validated estimate of $65.67\pm9.56\%$. The TCN is the strongest single model, and its advantage over the Random Forest is statistically significant ($p=0.023$).
+
+    \item \textbf{The calibrated ensemble is the most accurate and most stable classifier:}
+    Averaging the five calibrated deep models reaches \textbf{73.67\% Top-1}, \textbf{94.67\% Top-5}, and \textbf{68.56\% Macro F1}, which is $+8.0$ points Top-1 over the TCN. Its standard deviation is lower than the TCN's (6.93 vs.\ 9.56 points). The improvement is significant against BiGRU and Random Forest, but not against the TCN ($p=0.33$; 16 vs.\ 10 discordant clips), so more data is needed before claiming that the ensemble outperforms the TCN.
+
+    \item \textbf{Graph and attention models underperform consistently:}
+    The ST-GCN, Transformer, and adaptive ST-GCN stay between 16\% and 19\% Top-1 across all ten folds. This rules out an unlucky split as the explanation for the low Week~4/5 scores. They are still well above chance (3.33\%) and reach 57--66\% Top-5, so they learn coarse gesture families but cannot separate fine-grained glosses from three training clips per class. The graph models first pool joints into a single vector per frame before temporal modeling, which may discard the finger-level detail that BiGRU and TCN read directly from the 63-dimensional input.
+
+    \item \textbf{Temperature scaling is essential for the BiGRU and matters for fusion:}
+    The raw BiGRU softmax was strongly under-confident (ECE 28.99\%, fitted $T=0.48$) because of label smoothing and dropout. Scaling reduced its ECE to 6.53\%. For the already well-calibrated graph models, fitting $T$ on only 30 validation clips slightly increased ECE. This is a known small-sample limitation of temperature scaling, but it puts all five models on a comparable probability scale before averaging.
+
+    \item \textbf{Per-gloss difficulty:}
+    Pooled over both repetitions, the ensemble recognizes \textit{thank you}, \textit{no}, \textit{drink}, \textit{come}, and \textit{food} in every fold. The hardest glosses are \textit{bad} (20\%), \textit{good} (30\%), and \textit{help}, \textit{friend}, \textit{book} (50\%). \textit{Good} and \textit{bad} form a minimal pair that differs mainly in final palm orientation, which a wrist-centered representation partially normalizes away.
+
+    \item \textbf{ONNX FP32 is the preferred deployment format:}
+    ONNX Runtime reproduces PyTorch predictions exactly (100\% agreement, logit deviation $<5\times10^{-6}$). It is $7.8\times$ faster for the BiGRU (8.46 to 1.08 ms) and $8.4\times$ faster for the TCN (5.86 to 0.70 ms). Dynamic INT8 quantization reduces the TCN from 2.60 MB to 0.70 MB and the graph models by about $3\times$, with 98--100\% agreement. However, it is slower than FP32 for most models because activations are quantized at run time. INT8 is therefore useful only where memory or download size is the main constraint.
+
+    \item \textbf{The full ensemble still fits the real-time budget:}
+    Running all five ONNX FP32 models one after another costs about $1.08+0.70+0.82+0.86+0.74=4.20$ ms per sequence. Together with MediaPipe perception (22.86 ms per frame) and preprocessing (0.34 ms), the estimated end-to-end latency is about 27.4 ms, below the 33.3 ms budget for 30 FPS operation.
+\end{enumerate}
+
+\section*{Challenges and Design Decisions}
+\begin{itemize}
+    \item \textbf{Keeping a validation set in every fold:}
+    Standard $k$-fold cross-validation has no separate validation data, but both early stopping and temperature scaling need one. Rotating the validation fold to $(k+1)\bmod 5$ keeps the test fold untouched while preserving the 3/1/1 per-gloss structure of the original split.
+
+    \item \textbf{Avoiding selection bias in the ensemble:}
+    Choosing ensemble members or weights after looking at test accuracy would inflate the result. The ensemble therefore includes all five deep models with equal weight, chosen in advance. A weighted or stacked ensemble must learn its weights on validation folds only.
+
+    \item \textbf{Independence in significance tests:}
+    The two repetitions reuse the same 150 clips, so their predictions are not independent. McNemar tests therefore use only the first repetition, where each clip appears once.
+
+    \item \textbf{Exporter incompatibilities:}
+    The Week~4 ONNX files could not be quantized and, for two models, failed at batch sizes other than one. Verifying ONNX outputs against PyTorch on every benchmark sequence exposed these failures, which a single export call does not detect.
+
+    \item \textbf{Latency measurement variance:}
+    An early profiling attempt on the same machine produced latencies 5--20$\times$ higher because of transient system load. All numbers in Table~\ref{tab:deployment} come from one uninterrupted run, so the three runtimes are compared under identical conditions.
+\end{itemize}
+
+\section*{Next Steps (Week 7 Plan)}
+\begin{itemize}
+    \item \textbf{Ensemble in the live demo:} Integrate the five ONNX FP32 models into \texttt{scripts/demo\_webcam.py} as a calibrated ensemble backend and measure end-to-end webcam latency directly instead of estimating it.
+    \item \textbf{Fixing the graph models:} Keep per-joint features through the temporal layers (true spatial--temporal blocks instead of joint pooling) and evaluate them under the same cross-validation protocol.
+    \item \textbf{Minimal-pair features:} Add palm-orientation and hand-to-face features that wrist-centering removes, targeting the \textit{good}/\textit{bad} and \textit{help}/\textit{friend} confusions.
+    \item \textbf{More data per gloss:} Increase the number of clips per gloss so that the TCN-versus-ensemble difference can be tested with adequate statistical power.
+\end{itemize}
+
+\section*{Project Contributions and AI Disclosure}
+This is an individual course project directed and evaluated by \textbf{Ahmad Nakhala}. Week~6 contributions include the repeated stratified cross-validation protocol, bootstrap and McNemar statistical analysis, the calibrated late-fusion ensemble, the ONNX export fixes and ONNX Runtime verification utilities, the reproducible runner \texttt{scripts/run\_week6\_pipeline.py}, and the new unit tests. An AI coding assistant was used as a pair-programming tool for implementation scaffolding, debugging of the ONNX exporter issues, test generation, and LaTeX formatting. Experiment design, interpretation of results, and final reporting remain the responsibility of the author.
+
+\begin{thebibliography}{9}
+\bibitem{guo2017calibration}
+Chuan Guo, Geoff Pleiss, Yu Sun, and Kilian Q. Weinberger.
+\newblock On calibration of modern neural networks.
+\newblock In \emph{Proceedings of the International Conference on Machine Learning (ICML)}, 2017.
+
+\bibitem{dietterich1998approximate}
+Thomas G. Dietterich.
+\newblock Approximate statistical tests for comparing supervised classification learning algorithms.
+\newblock \emph{Neural Computation}, 10(7):1895--1923, 1998.
+
+\bibitem{efron1994introduction}
+Bradley Efron and Robert J. Tibshirani.
+\newblock \emph{An Introduction to the Bootstrap}.
+\newblock Chapman and Hall/CRC, 1994.
+
+\bibitem{bai2018empirical}
+Shaojie Bai, J.~Zico Kolter, and Vladlen Koltun.
+\newblock An empirical evaluation of generic convolutional and recurrent networks for sequence modeling.
+\newblock \emph{arXiv preprint arXiv:1803.01271}, 2018.
+
+\bibitem{yan2018spatial}
+Sijie Yan, Yuanjun Xiong, and Dahua Lin.
+\newblock Spatial temporal graph convolutional networks for skeleton-based action recognition.
+\newblock In \emph{Proceedings of the AAAI Conference on Artificial Intelligence}, 2018.
+\end{thebibliography}
+
+\end{document}

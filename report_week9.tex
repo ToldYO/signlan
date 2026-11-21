@@ -1,0 +1,193 @@
+\documentclass{article}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{Progress Report -- Week 9\\
+\large Real Sign Video, Body-Anchored Features, and a Working Live Demo}
+\author{
+  Ahmad Nakhala \\
+  \texttt{aalnakha@emich.edu} \\
+  \vspace{0.3em}
+  \normalsize Code Repository: \url{https://github.com/ToldYO/signlan}
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section*{Project Overview}
+This project develops a low-latency, privacy-preserving recognizer for dynamic American Sign Language (ASL) words that works on keypoint trajectories instead of raw video. MediaPipe landmarks \cite{zhang2020mediapipe,lugaresi2019mediapipe} are normalized, resampled to $T=30$ frames, and classified by sequence models: a BiGRU with temporal attention \cite{cho2014learning,bahdanau2014neural}, a dilated 1D temporal convolutional network (TCN) \cite{bai2018empirical}, a Transformer, two graph models \cite{yan2018spatial}, and two classical baselines \cite{breiman2001random,cortes1995support}. The target vocabulary is 30 words from WLASL \cite{li2020word}.
+
+Until this week, the live webcam demo did not work: it showed words that had nothing to do with the sign being made. The goal of \textbf{Week~9} was to find out why, fix it, and finish with a demo and an evaluation that are based on real signing. The result is a new input pipeline trained on real WLASL video. The selected model reaches \textbf{75.8\% Top-1} and \textbf{91.3\% Top-5} on signers it has never seen, where the models used by the old demo reach 2--7\% on the same clips.
+
+\section*{Current Progress}
+
+\subsection*{1. Diagnosis: why the demo showed the wrong words}
+Three separate problems were found. Each one alone would have been enough to break the demo.
+
+\paragraph{The models had never seen a real sign.} Every model in Weeks~1--8 was trained and tested on the rendered benchmark from Week~1: a drawn hand whose path is computed from a hash of the gloss name. The path for \textit{hello} in that benchmark has no relation to the ASL sign HELLO. Earlier reports listed ``synthetic data'' as a limitation, but its consequence was larger than stated: the reported accuracies measured how well the models separate 30 arbitrary drawn motions, not how well they recognize ASL. Table~\ref{tab:old} confirms this directly. The Week~7 checkpoints that the demo loaded were run on 149 real WLASL clips of the same 30 words.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Week 7 demo model (trained on rendered hands)} & \textbf{Top-1 on real clips} & \textbf{Top-5 on real clips} \\
+\midrule
+BiGRU + attention & 6.0\% & 31.5\% \\
+1D-TCN & 2.0\% & 18.1\% \\
+Transformer & 7.4\% & 18.1\% \\
+ST-GCN & 5.4\% & 23.5\% \\
+Adaptive-motion ST-GCN & 2.0\% & 20.1\% \\
+Random forest & 5.4\% & 31.5\% \\
+SVC & 4.0\% & 16.1\% \\
+\midrule
+Chance (30 classes) & 3.3\% & 16.7\% \\
+\bottomrule
+\end{tabular}
+\caption{The models behind the old demo, evaluated on real video. All are at or near chance.}
+\label{tab:old}
+\end{table}
+
+\paragraph{The input did not say where the sign is made.} The hand landmarker returns the hands only. After wrist-centering, THANK-YOU (from the chin) and PLEASE (on the chest) differ only in small hand-shape details. The Week~7 inter-hand displacement and the Week~8 wrist path restored some motion, but the Week~8 path was centered on its own mean, so the location on the body was still missing. Location is one of the basic parameters that distinguish signs \cite{battison1978lexical}.
+
+\paragraph{The demo never classified a complete sign.} It classified the most recent 30 camera frames on every frame. Training clips contain one whole sign from start to end. The live window almost never did: it held the end of one movement and the start of the next, its duration depended on the camera frame rate, and the answer changed many times per second.
+
+\subsection*{2. Real training data}
+\texttt{scripts/download\_wlasl\_subset.py} fetches the real clips listed in the Week~1 WLASL subset and checks that each file can be decoded. Of the 547 listed clips, \textbf{149 were obtained}, from six video hosts. The rest could not be used: 190 are on YouTube and need an extra download tool that is not installed, 49 are Flash files, and 159 links are dead or refuse automated download. The 149 clips come from \textbf{31 different signers} (WLASL signer IDs). The number of clips per word is small and uneven: from 1 (\textit{goodbye}) to 10 (\textit{computer}), with a median of 5.
+
+\subsection*{3. Hand and body extraction}
+\texttt{src/body\_extractor.py} runs the MediaPipe pose model (BlazePose \cite{bazarevsky2020blazepose}, ``lite'' variant) next to the two-hand landmarker and keeps seven body points: nose, shoulders, elbows, and wrists.
+\begin{itemize}
+    \item \textbf{Aspect ratio.} MediaPipe reports $x$ as a fraction of the width and $y$ as a fraction of the height, so the same hand has a different shape in a 4:3 and a 16:9 video. All $x$ values are now multiplied by width/height. The earlier pipeline did not correct this.
+    \item \textbf{Which hand is which.} Each detected hand is assigned to the nearest pose wrist (slot~0 is the signer's right hand, slot~1 the left). The pose model knows which arm is which, so the assignment no longer depends on detection order or on which hand appears first. A single hand that is equally close to both wrists falls back to MediaPipe's handedness label.
+    \item \textbf{Coverage.} A body was found in at least 98\% of the frames of every clip.
+\end{itemize}
+
+\subsection*{4. Body-anchored features}
+\texttt{src/sign\_features.py} converts a clip into the same $(30, 126)$ tensor as before, so all seven models run without architecture changes. Joints 1--20 of each hand keep the Week~2 wrist-centered, hand-size-scaled shape. The wrist slot of each hand $h$, which is zero after centering, now stores
+\[
+P''_{h,\text{wrist}}(t) = \left( \frac{W_h(t) - N}{s},\; 1 \right),
+\]
+where $W_h(t)$ is the wrist in the image, $N$ is the median nose position in the clip, $s$ is the median shoulder width, and the last component is a flag that the hand is present. The position is invariant to where the signer stands and to the distance from the camera. This one encoding replaces the Week~7 inter-hand displacement and the Week~8 wrist path: it contains both, and it adds the location on the body.
+
+The same module cuts the sign out of the clip:
+\begin{itemize}
+    \item \textbf{Rest line.} A hand counts as raised while its wrist is less than 1.7 shoulder widths below the nose. In the real clips, the wrists of detected hands lie 0.42--1.51 shoulder widths below the nose (5th--95th percentile), while resting hands lie at about 1.8. The sign is the longest stretch of frames with a raised hand.
+    \item \textbf{Dropouts.} Detection gaps of up to 0.3\,s inside the sign are interpolated. A hand that appears in under 10\% of the sign is treated as a false detection and removed.
+    \item \textbf{Left-handed signers.} If the signer's left hand is the more active one, the sequence is mirrored, so the dominant hand is always in slot~0.
+\end{itemize}
+
+\subsection*{5. Training}
+With about five clips per word, augmentation matters. \texttt{SignAugmentation} draws one random variation per training sample: speed and timing (smooth time warp and cropping of the clip ends), camera tilt ($\pm10^\circ$), body proportions ($\pm12\%$), where the sign sits on the body, hand size, depth noise, and landmark jitter. The classical baselines are trained on 8 augmented copies of each clip. Deep models train for a fixed 100 epochs on all training folds. No validation fold is held out, because that would leave about three clips per word for training.
+
+\subsection*{6. Evaluation protocol}
+\texttt{scripts/run\_week9\_pipeline.py} evaluates the seven models and a fixed ensemble of the five deep models with 5-fold cross-validation repeated twice, under two protocols:
+\begin{itemize}
+    \item \textbf{Stratified:} folds are balanced by word; the same signer can appear in training and test folds.
+    \item \textbf{Signer-independent:} all clips of a signer are in the same fold, so every test clip comes from a signer the model has not seen. This is the situation of the live demo and is the headline number.
+\end{itemize}
+Bootstrap 95\% intervals \cite{efron1994introduction} and exact McNemar tests \cite{dietterich1998approximate} are computed as in Week~6. The model with the highest signer-independent Top-1 is selected for the demo.
+
+\subsection*{7. Results}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & \textbf{Stratified} & \multicolumn{5}{c}{\textbf{Signer-independent}} \\
+\cmidrule(lr){2-2}\cmidrule(lr){3-7}
+\textbf{Model} & \textbf{Top-1} & \textbf{Top-1} & \textbf{95\% CI} & \textbf{Top-5} & \textbf{Macro F1} & \textbf{McNemar $p$} \\
+\midrule
+\textbf{BiGRU + attention} & \textbf{77.5 $\pm$ 4.6} & \textbf{75.8 $\pm$ 10.1} & [69.5, 82.2] & \textbf{91.3} & \textbf{68.0} & -- \\
+Ensemble (5 deep models) & 75.2 $\pm$ 6.7 & 72.4 $\pm$ 7.8 & [65.8, 79.2] & 89.9 & 64.5 & 0.180 \\
+Transformer & 76.2 $\pm$ 3.3 & 71.1 $\pm$ 8.3 & [64.4, 77.5] & 89.9 & 60.4 & 0.064 \\
+1D-TCN & 67.5 $\pm$ 8.2 & 63.8 $\pm$ 9.0 & [56.7, 70.8] & 86.2 & 52.8 & 0.027 \\
+Random forest & 53.2 $\pm$ 8.3 & 52.7 $\pm$ 8.1 & [45.3, 59.7] & 83.9 & 42.6 & $<0.001$ \\
+Adaptive-motion ST-GCN & 46.7 $\pm$ 8.4 & 45.3 $\pm$ 11.0 & [38.9, 52.0] & 79.5 & 37.2 & $<0.001$ \\
+ST-GCN & 45.7 $\pm$ 12.5 & 40.3 $\pm$ 9.1 & [33.2, 47.3] & 78.2 & 32.4 & $<0.001$ \\
+SVC & 45.5 $\pm$ 8.8 & 38.3 $\pm$ 6.3 & [31.2, 45.6] & 69.5 & 27.7 & $<0.001$ \\
+\bottomrule
+\end{tabular}
+\caption{Cross-validated results in percent on 149 real WLASL clips, 30 words, 31 signers (mean $\pm$ standard deviation over 10 folds). McNemar tests compare each model with the BiGRU on the first repetition.}
+\label{tab:results}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{The pipeline now recognizes real signs.} The BiGRU reaches 75.8\% Top-1 and 91.3\% Top-5 on unseen signers, against 3.3\% and 16.7\% for chance and 2--7\% Top-1 for the old demo models (Table~\ref{tab:old}).
+    \item \textbf{Unseen signers cost little.} The BiGRU loses 1.7 points from the stratified to the signer-independent protocol. The body-anchored normalization removes most of the difference between signers.
+    \item \textbf{Model ranking.} The BiGRU is selected. Its lead over the ensemble and the Transformer is not statistically significant ($p = 0.18$ and $p = 0.064$); its lead over the TCN and all other models is ($p \le 0.027$). The graph models are the weakest deep models on the new features (40--45\%).
+    \item \textbf{Per word (BiGRU, unseen signers).} Ten words are always recognized: \textit{please, no, sorry, drink, want, see, water, family, sad, more}. Five words are below 50\%: \textit{goodbye} (0\%, 1 clip), \textit{stop} (0\%, 3 clips), \textit{hello} (25\%, 2 clips), \textit{need} and \textit{book} (38\%, 4 clips each). The worst words are mostly the ones with the fewest clips. Two-handed and one-handed words are recognized about equally well (70.9\% and 72.4\%).
+    \item \textbf{Confusions.} The most frequent errors are \textit{need}$\leftrightarrow$\textit{yes}, \textit{computer}$\rightarrow$\textit{drink}, \textit{food}$\leftrightarrow$\textit{eat}, and \textit{good}$\leftrightarrow$\textit{thank you}. FOOD and EAT are the same sign in ASL, so that pair cannot be separated from the hands at all.
+    \item \textbf{Calibration.} The BiGRU's expected calibration error on unseen signers is 5.7\%. The saved models carry temperatures \cite{guo2017calibration} fitted on the signer-independent out-of-fold logits (1.00 for the BiGRU, 1.07--1.36 for the others).
+\end{itemize}
+
+\subsection*{8. Final models and verification}
+All seven models were retrained on all 149 clips and saved to \texttt{models/week9/}; the selection is recorded in \texttt{models/week9/best\_model.json}. Two checks were run on the saved files:
+\begin{itemize}
+    \item Every model was reloaded from disk and classified its training clips (94.0--100\% correct), which confirms that the saved files load and match the training code.
+    \item 60 of the original videos were replayed frame by frame through the code path of the live demo (detection, streaming segmentation, classification). A sign was detected in all 60, and 59 gave the same word as the offline pipeline. These clips were in the training set, so this checks that the live path is consistent with training, not accuracy.
+\end{itemize}
+
+\subsection*{9. Live demo}
+\texttt{scripts/demo\_webcam.py} was rewritten around \texttt{src/live\_recognizer.py}:
+\begin{itemize}
+    \item A sign starts when a hand rises above the rest line and ends when the hands have been down or out of view for 0.45\,s. The whole sign is then classified once, with the same feature code as in training, and the word stays on screen until the next sign. This removes the frame-rate dependence and the flickering output.
+    \item Below 35\% confidence the word is shown as a guess and is not added to the running word list.
+    \item The \texttt{m} key still cycles through all models and the ensemble.
+    \item On the recorded clips, the hand landmarker takes 13--21\,ms per frame and the pose model about 17.5\,ms on a laptop CPU. The demo runs the pose model on every second frame, since the body moves slowly.
+\end{itemize}
+\texttt{scripts/record\_samples.py} lets the user record their own examples of each word (landmarks only, no video). These are added to the training set when the final models are retrained, which adapts the demo to one signer.
+
+\subsection*{10. Tests}
+\texttt{tests/test\_week9\_real\_video.py} adds 21 unit tests: hand-to-body assignment, the body frame, sign cutting, gap filling, invariance of the features to signer position and distance, mirroring of left-handed signers, augmentation, streaming segmentation (including agreement with the offline features), signer-grouped folds, and loading of the saved models. All 88 tests of Weeks~2--9 pass.
+
+\section*{Challenges and Issues}
+\begin{itemize}
+    \item \textbf{Results of Weeks~1--8 do not carry over to real signing.} Those numbers were measured on rendered hands. They remain valid as tests of the software pipeline, but they say nothing about ASL recognition accuracy. Table~\ref{tab:results} is the first evaluation on real signs.
+    \item \textbf{Very little real data.} 149 clips for 30 words gives wide confidence intervals ($\pm$6--7 points) and five words with three clips or fewer. \textit{Goodbye} has a single clip, so it can never be in training and test at the same time and always counts as an error.
+    \item \textbf{Dead links.} WLASL distributes links, not videos, and most of them no longer work. Only 27\% of the listed clips were obtained.
+    \item \textbf{Words that share a sign.} FOOD and EAT are one sign. The vocabulary was chosen in Week~1 from the word list without checking the signs.
+    \item \textbf{Settings were fixed after one pilot run.} The number of epochs and the augmentation strengths were set once, checked in a single-repetition pilot on the same clips, and not changed afterwards. With no separate validation data, the reported accuracy may still be slightly optimistic.
+    \item \textbf{Live accuracy is not measured yet.} The replay test shows that the demo code agrees with the offline pipeline, and the signer-independent protocol estimates accuracy for a new signer on dictionary-style video. Accuracy on a webcam, with a different camera angle and a non-native signer, has not been measured.
+    \item \textbf{No \LaTeX{} toolchain on the development machine.} This report has not been compiled locally.
+\end{itemize}
+
+\section*{Next Steps}
+\begin{itemize}
+    \item \textbf{Measure live accuracy:} record webcam examples of every word with \texttt{scripts/record\_samples.py}, hold some out as a test set, and report accuracy with and without adapting the models to the signer.
+    \item \textbf{More clips:} try to fetch the 190 YouTube clips of the vocabulary. How many of those links still work is not known yet.
+    \item \textbf{Vocabulary:} decide how to handle words that share a sign (see the question below).
+    \item \textbf{Final report and presentation:} consolidate Weeks~1--9, with the real-video results as the main evaluation and the rendered benchmark presented as a pipeline test.
+\end{itemize}
+
+\section*{Questions or Feedback Needed}
+\begin{enumerate}
+    \item \textbf{Earlier results:} Since the Week~1--8 accuracies were measured on rendered hands, should the final report present them only as software tests and use the Week~9 real-video results as the evaluation?
+    \item \textbf{Shared signs:} FOOD and EAT are the same ASL sign. Should they be merged into one class, or should the WLASL word list be kept and the confusion reported?
+    \item \textbf{Signer adaptation:} For the live demonstration, is it acceptable to add the presenter's own recordings to the training set, as long as the signer-independent result is reported as the headline number?
+\end{enumerate}
+
+\section*{Team Contributions}
+This is an individual course project directed and evaluated by \textbf{Ahmad Nakhala}. Week~9 contributions include:
+\begin{itemize}
+    \item the diagnosis of the failing live demo and the evaluation of the earlier models on real video;
+    \item the WLASL download script and the hand + body extractor;
+    \item the body-anchored feature encoding, sign cutting, and sign augmentation;
+    \item the stratified and signer-independent evaluation in \texttt{scripts/run\_week9\_pipeline.py};
+    \item the rewritten live demo, the streaming segmenter, and the recording tool;
+    \item 21 new unit tests in \texttt{tests/test\_week9\_real\_video.py}.
+\end{itemize}
+An AI coding assistant was used for implementation, debugging, test generation, running the experiments, and drafting this report. The direction of the work, the interpretation of the results, and the final report remain the responsibility of the author.
+
+\bibliographystyle{plain}
+\bibliography{bibliography}
+
+\end{document}

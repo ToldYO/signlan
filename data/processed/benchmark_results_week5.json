@@ -19,15 +19,15 @@
   },
   "latency": {
     "iterations": 200,
-    "mean_latency_ms": 1.0822909999984631,
-    "std_latency_ms": 0.39835254878564186,
-    "median_latency_ms": 0.8871499999827392,
-    "p90_latency_ms": 1.4318699999762428,
-    "p95_latency_ms": 1.8157150000092768,
-    "p99_latency_ms": 2.3348459999954225,
-    "min_latency_ms": 0.7050000000390355,
-    "max_latency_ms": 4.210400000033587,
-    "throughput_fps": 923.9659204423025,
+    "mean_latency_ms": 1.3230354996630922,
+    "std_latency_ms": 0.46398498028069535,
+    "median_latency_ms": 1.309300001594238,
+    "p90_latency_ms": 1.8029699946055182,
+    "p95_latency_ms": 2.3615199948835652,
+    "p99_latency_ms": 2.8439229911600674,
+    "min_latency_ms": 0.7519999926444143,
+    "max_latency_ms": 3.727699993760325,
+    "throughput_fps": 755.8376175504343,
     "parameter_count": 81591
   }
 }

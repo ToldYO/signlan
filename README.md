@@ -1,9 +1,11 @@
 # Low-Latency Privacy-Preserving ASL Recognition via Coordinate Trajectory Tracking
 
-This repository contains the complete implementation for **Weeks 1–5** of the American Sign Language (ASL) dynamic recognition system.
+This repository contains the complete implementation for **Weeks 1–9** of the American Sign Language (ASL) dynamic recognition system.
+
+> **Week 9 status.** Weeks 1–8 trained and tested on *rendered* hands, so those models do not recognize real signing. The live demo now uses the Week 9 models, which are trained on real WLASL clips with hand + body landmarks. See [Week 9: real video and the working demo](#week-9-real-video-and-the-working-demo).
 
 The project investigates low-latency, privacy-preserving dynamic word-level sign language recognition from monocular webcam feeds. Rather than relying on computationally heavy 3D-CNNs operating directly on high-dimensional raw video frames, the architecture decouples geometric feature extraction from temporal sequence modeling:
-1. **Geometric Feature Extraction**: Extracts 21 3D hand keypoints per frame via Google MediaPipe Hands (63 float coordinates for single hand, 126 for dual-hand).
+1. **Geometric Feature Extraction**: Extracts 21 3D keypoints per hand and frame via Google MediaPipe Hands for up to two hands (63 float coordinates for one hand, 126 for two hands with stable dominant/non-dominant slots).
 2. **Spatial Normalization**: Zero-centers coordinates at the wrist (Landmark 0) and scales by the Euclidean distance between the wrist and the middle-finger MCP joint (Landmark 9) for scale and translation invariance.
 3. **Temporal Resampling**: Resamples variable-length coordinate trajectories (15–75 frames) to a uniform temporal window of $T = 30$ frames (1.0 second at 30 FPS).
 4. **PyTorch Dataset & DataLoader**: Batches tensors into shapes of `(batch_size, 30, 63)` (or `(batch_size, 30, 126)`) with kinematic coordinate augmentations.
@@ -132,7 +134,81 @@ handsignlang/
 
 ---
 
-## How to Run
+## Week 6 Deliverables Summary
+
+1. **Repeated Stratified Cross-Validation** (`src/evaluation.py`):
+   - 5 folds x 2 repeats over all 150 clips; every fold has 3 train / 1 validation / 1 test clip per gloss.
+   - Reports mean ± standard deviation over 10 folds plus 95% bootstrap confidence intervals.
+2. **Calibrated Late-Fusion Ensemble**:
+   - Averages the temperature-scaled probabilities of all five deep models (fixed in advance, no test-set selection).
+   - **73.67% ± 6.93% Top-1**, **94.67% Top-5**, **68.56% Macro F1**, versus 65.67% ± 9.56% for the best single model (1D-TCN).
+3. **Paired Significance Testing**: Exact McNemar tests show the ensemble beats BiGRU (p < 0.001) and Random Forest (p = 0.002); the gain over the TCN is not significant (p = 0.33).
+4. **Deployment Verification**:
+   - Fixed ONNX export for all five deep models (TorchScript exporter, Transformer fast path disabled during export, ONNX-friendly velocity computation).
+   - ONNX FP32 matches PyTorch predictions exactly and runs 0.70–1.08 ms per sequence; INT8 cuts TCN size from 2.60 MB to 0.70 MB with 98.7% Top-1 agreement.
+
+
+
+---
+
+## Week 9: real video and the working demo
+
+Weeks 1–8 used a rendered benchmark (a drawn hand whose motion comes from a hash of the word), so those models never saw a real sign. On 149 real WLASL clips of the 30 words they score 2–7% Top-1 (chance: 3.3%). Week 9 replaces the input pipeline and retrains on real video.
+
+1. **Real clips** (`scripts/download_wlasl_subset.py`): 149 of the 547 listed clips could still be downloaded, from 31 signers, 1–10 clips per word. YouTube clips need the optional `yt-dlp` package.
+2. **Hand + body landmarks** (`src/body_extractor.py`): MediaPipe Pose runs next to the hand landmarker; hands are assigned to the signer's right/left by the nearest pose wrist; x is corrected for the video aspect ratio.
+3. **Body-anchored features** (`src/sign_features.py`): same `(30, 126)` layout, but each hand's wrist slot stores the wrist position relative to the nose in shoulder widths, so the models see where on the body a sign is made. The sign is cut out of the clip where the hands are raised.
+4. **Evaluation** (`scripts/run_week9_pipeline.py`), 5-fold cross-validation repeated twice:
+
+   | Model | Top-1, stratified | Top-1, unseen signers | Top-5, unseen signers |
+   |---|---|---|---|
+   | **BiGRU + attention (selected)** | **77.5% ± 4.6%** | **75.8% ± 10.1%** | **91.3%** |
+   | Ensemble of 5 deep models | 75.2% ± 6.7% | 72.4% ± 7.8% | 89.9% |
+   | Transformer | 76.2% ± 3.3% | 71.1% ± 8.3% | 89.9% |
+   | 1D-TCN | 67.5% ± 8.2% | 63.8% ± 9.0% | 86.2% |
+   | Random forest | 53.2% ± 8.3% | 52.7% ± 8.1% | 83.9% |
+   | Adaptive-motion ST-GCN | 46.7% ± 8.4% | 45.3% ± 11.0% | 79.5% |
+   | ST-GCN | 45.7% ± 12.5% | 40.3% ± 9.1% | 78.2% |
+   | SVC | 45.5% ± 8.8% | 38.3% ± 6.3% | 69.5% |
+
+   Results are in `data/processed/benchmark_results_week9.json`; the demo models are in `models/week9/`.
+
+### Run the live demo
+```bash
+python scripts/demo_webcam.py
+```
+- Sit so that your face, both shoulders and your hands are in view.
+- Start with your hands down. Raise them, make **one** sign, and lower them again. The word appears when your hands are down.
+- Keys: `q` quit, `m` next model, `SPACE` finish the current sign now, `c` clear the word list.
+- `--model_type tcn` (or `bigru`, `transformer`, `stgcn`, `adaptive_motion_stgcn`, `random_forest`, `svc`, `ensemble`) starts with another model. `--video clip.mp4` runs on a video file instead of the camera.
+- FOOD and EAT are the same sign in ASL, so the demo cannot tell them apart.
+
+### Adapt the demo to yourself (recommended)
+The models have seen about five examples per word, from other people. Recording your own examples makes the demo much more reliable for you:
+```bash
+python scripts/record_samples.py                # 5 recordings of each of the 30 words, about 10 minutes
+python scripts/run_week10_pipeline.py --skip-cv # retrain the demo models with your recordings
+```
+Only hand and body landmarks are saved (in `data/user_samples/`), never video.
+
+### Week 10: more signers (ASL Citizen)
+[ASL Citizen](https://www.microsoft.com/en-us/research/project/asl-citizen/) (Desai et al., 2023) has webcam recordings by 52 everyday signers. The download script fetches only the clips of our words (977 clips, about 0.5 GB, from 46 signers) out of the 43 GB archive using HTTP range requests:
+```bash
+python scripts/download_asl_citizen_subset.py   # -> ~/datasets/asl_citizen/ (outside the repo)
+python scripts/run_week10_pipeline.py           # both datasets: evaluation + demo models in models/week10
+```
+- **License:** non-commercial research use only, and the data (and anything derived from it) may not be redistributed. Keep `~/datasets/asl_citizen/` out of git and out of any upload. Cite Desai et al., 2023 (arXiv:2304.05934).
+- EAT and FOOD are the same sign, so Week 10 merges them into one class, "eat / food" (29 classes; `--keep-food-eat-separate` restores 30).
+- The demo loads `models/week10` automatically when it exists. After recording your own samples, retrain with `python scripts/run_week10_pipeline.py --skip-cv`.
+
+### Reproduce Week 9 from scratch
+```bash
+python scripts/download_wlasl_subset.py   # real WLASL clips -> data/wlasl_videos/
+python scripts/run_week9_pipeline.py      # extraction, both evaluations, final models, verification (about 25 minutes)
+python tests/test_week9_real_video.py
+```
+
+---
 
 ### 1. Execute Week 1 Pipeline
 Runs environment check, WLASL metadata ingestion, keypoint extraction, occlusion interpolation, throughput profiling, and temporal resampling:
@@ -153,16 +229,9 @@ python scripts/run_week3_pipeline.py
 ```
 
 ### 4. Run Real-Time Webcam Demo
-Launches the live webcam feed with skeleton tracking HUD and dynamic sign classification (supports BiGRU, 1D-TCN, Random Forest, and SVC):
+See [Week 9: real video and the working demo](#week-9-real-video-and-the-working-demo). In short:
 ```bash
-# Default: BiGRU with Attention
-python scripts/demo_webcam.py --model_type bigru
-
-# 1D Temporal Convolutional Network
-python scripts/demo_webcam.py --model_type tcn
-
-# Baseline Random Forest
-python scripts/demo_webcam.py --model_type random_forest
+python scripts/demo_webcam.py
 ```
 
 ### 5. Execute Week 4 Pipeline
@@ -173,8 +242,6 @@ python scripts/run_week4_pipeline.py
 # Optional dynamic INT8 ONNX Runtime quantization (requires `pip install onnx onnxruntime`)
 python scripts/run_week4_pipeline.py --quantize
 ```
-
-The webcam demo also accepts `--model_type stgcn` and `--model_type transformer` after their checkpoints are trained.
 
 ### 6. Run Comprehensive Unit Tests
 Executes the unit test suites:
@@ -190,6 +257,12 @@ python tests/test_week4_models.py
 
 # Week 5 adaptive graph, calibration, and robustness tests
 python tests/test_week5_reliability.py
+
+# Week 6 cross-validation statistics, ensembling, and ONNX export tests
+python tests/test_week6_evaluation.py
+
+# Week 7 two-hand slot assignment, interpolation, inter-hand encoding, and data tests
+python tests/test_week7_two_hand.py
 ```
 
 ### 7. Execute Week 5 Pipeline
@@ -198,6 +271,18 @@ and evaluates clean accuracy plus landmark-noise and missing-frame robustness:
 ```bash
 python scripts/run_week5_pipeline.py
 ```
+
+### 8. Execute Week 6 Pipeline
+Runs repeated stratified 5-fold cross-validation (5 folds x 2 repeats) for every model, a calibrated
+probability-averaging ensemble, McNemar significance tests, and a PyTorch FP32 vs. ONNX FP32 vs. ONNX INT8
+deployment benchmark (requires `pip install onnx onnxruntime` for the deployment step):
+```bash
+python scripts/run_week6_pipeline.py
+
+# Cross-validation only
+python scripts/run_week6_pipeline.py --skip-deployment
+```
+Results are written to `data/processed/benchmark_results_week6.json`; ONNX files go to `models/week6/`.
 
 ---
 

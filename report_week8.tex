@@ -1,0 +1,114 @@
+\documentclass{article}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{Progress Report -- Week 8\\
+\large Global Motion, Two-Stream Fusion, and Final Model Selection}
+\author{
+  Ahmad Nakhala \\
+  \texttt{aalnakha@emich.edu} \\
+  \vspace{0.3em}
+  \normalsize Code Repository: \url{https://github.com/ToldYO/signlan}
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section*{Project Overview}
+This project develops a low-latency, privacy-preserving recognizer for dynamic American Sign Language (ASL) words that works on hand-keypoint trajectories instead of raw video. MediaPipe hand landmarks \cite{zhang2020mediapipe} are wrist-centered, scale-normalized, resampled to $T=30$ frames, and classified by sequence models. Weeks~1--3 built the perception stack, classical baselines \cite{breiman2001random,cortes1995support}, a BiGRU with temporal attention \cite{cho2014learning,bahdanau2014neural}, and a dilated 1D temporal convolutional network (TCN) \cite{bai2018empirical}. Weeks~4--5 added graph and attention models \cite{yan2018spatial}, temperature calibration \cite{guo2017calibration}, and robustness tests. Week~6 introduced repeated stratified cross-validation, bootstrap intervals \cite{efron1994introduction}, McNemar tests \cite{dietterich1998approximate}, and an ONNX deployment path. Week~7 extended the whole pipeline to two hands with stable slot tracking and an inter-hand displacement encoding \cite{battison1978lexical}.
+
+Week~7 also exposed a serious problem. On the new two-hand benchmark, which adds realistic per-clip signer variation, cross-validated Top-1 accuracy dropped to 5--18\% for every model and every representation (best: random forest, 17.7\%; TCN, 17.0\%). The goal of \textbf{Week~8} was to find the cause, fix the input representation, and finish with a single, verified model selected by cross-validation.
+
+\section*{Current Progress}
+
+\subsection*{1. Diagnosis: normalization removed the hand's path}
+Each hand is wrist-centered and divided by its own size in every frame. This makes hand \emph{shape} invariant to position and distance, but it also deletes \emph{where the hand travels}. After centering, a sign that moves the hand in a circle and a sign that holds it still look the same apart from small shape changes. In the Week~1 benchmark every clip of a gloss followed the same path, so the models could still separate glosses from hand shape alone. Once Week~7 added per-clip variation in position, size, speed, and phase, hand shape was no longer enough, and accuracy collapsed. The movement path, the main cue that distinguishes many signs \cite{battison1978lexical}, was simply not in the input.
+
+\subsection*{2. Global wrist trajectory encoding}
+After centering, the dominant hand's wrist landmark is always zero, just as the non-dominant wrist was in Week~7. We store the dominant hand's global wrist path in this unused slot (\texttt{encode\_global\_wrist\_trajectory} in \texttt{src/preprocessor.py}):
+\[
+P''_{0,\text{wrist}}(t) = \frac{W_0(t) - \operatorname{mean}_t W_0}{\operatorname{median}_t \lVert P_{0,\text{mcp}}(t) - W_0(t) \rVert_2},
+\]
+where $W_0(t)$ is the raw dominant wrist at frame $t$. The mean and median run only over frames in which the dominant hand is present.
+\begin{itemize}
+    \item Subtracting the clip mean makes the encoding invariant to where the signer stands.
+    \item Dividing by the median hand size makes it invariant to distance from the camera, while keeping the \emph{shape and size} of the movement.
+    \item Frames without the dominant hand stay zero, and a hand that never appears is left unchanged.
+\end{itemize}
+Together with the Week~7 inter-hand displacement in the non-dominant wrist slot, the 126-dimensional input now encodes hand shape, the dominant hand's path, and the position of the second hand. The layout is unchanged, so every model runs without architecture changes. The encoding is off by default (\texttt{global\_motion=False}), so Week~1--7 results remain reproducible.
+
+\subsection*{3. Two-stream input}
+The six motion channels (dominant wrist path and inter-hand displacement) are only 6 of 126 features, so a model can easily ignore them. Week~8 therefore trains every model on two streams of the same two-hand extraction:
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Stream} & \textbf{Dim.} & \textbf{Content} \\
+\midrule
+Full & 126 & Normalized hands + inter-hand displacement + wrist trajectory \\
+Motion & 6 & Wrist trajectory + inter-hand displacement only (\texttt{motion\_stream}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+A \emph{two-stream} prediction averages the temperature-scaled probabilities of the same model family trained on each stream. Two ensembles are also evaluated: all deep models on the motion stream, and all deep models on both streams. Ensemble members are fixed in advance, not chosen after seeing results. The graph models need the 21-joint hand graph, so they run on the full stream only.
+
+\subsection*{4. Training changes}
+\begin{itemize}
+    \item \textbf{Jitter-only augmentation.} Random scaling and rotation change the size and direction of the wrist path, which are exactly the cues that now separate similar glosses. Training uses Gaussian jitter only ($\sigma = 0.01$).
+    \item \textbf{Per-joint temporal convolution in the graph models} (carried over from Weeks~6 and~7). ST-GCN and the adaptive-motion ST-GCN previously averaged all joints \emph{before} the temporal layers, so they could not follow the motion of individual joints. With \texttt{joint\_temporal=True}, the temporal convolutions run on every joint separately and pooling happens afterwards. The old architecture is still the default, so Week~4--7 checkpoints load unchanged.
+    \item \textbf{Classical features.} The random forest and SVC use the Week~3 trajectory statistics. On the low-dimensional motion stream they also receive the raw 30-frame samples.
+\end{itemize}
+
+\subsection*{5. Model selection and verification}
+\texttt{scripts/run\_week8\_pipeline.py} evaluates 19 candidates: 7 full-stream models, 5 motion-stream models, 5 two-stream fusions (BiGRU, TCN, Transformer, random forest, SVC), and 2 ensembles. It uses the Week~6 protocol without changes: 5-fold stratified cross-validation repeated twice (10 runs per candidate), a rotating validation fold for early stopping and temperature scaling, bootstrap 95\% intervals, and McNemar tests on the first repetition. The candidate with the highest mean cross-validated Top-1 is selected and tested against every other candidate.
+
+All single-stream models are then retrained on the fixed 60/20/20 split and saved to \texttt{models/week8/} with their temperatures. Every saved artifact is \emph{reloaded from disk} and checked to reproduce the test-set probabilities from training. Deep models are exported to ONNX, checked for agreement with PyTorch, and profiled. The selected candidate and the paths of its components are written to \texttt{models/week8/best\_model.json}.
+
+\subsection*{6. Results}
+RESULTS_PLACEHOLDER
+
+\section*{Challenges and Issues}
+\begin{itemize}
+    \item \textbf{A representation bug hidden by an easy benchmark.} Wrist-centering has been part of the pipeline since Week~1. It only became a problem once the benchmark gained signer variation in Week~7. Earlier results were therefore optimistic: the models learned per-gloss hand shapes that happened to be constant in the old benchmark, not the movement of the sign.
+    \item \textbf{Augmentation can destroy the signal.} Scaling and rotation augmentation, which helped in Weeks~4--5, distort the wrist path that now carries most of the information. It was disabled for Week~8; this choice should be revisited on real video, where camera angle varies.
+    \item \textbf{Number of comparisons.} With 19 candidates, the best cross-validation score is slightly optimistic because it was chosen as the maximum. The McNemar tests against the selected model, and the fixed-split check, help show whether the winner is clearly better or only tied with other candidates.
+    \item \textbf{Synthetic data.} All results are still on the rendered two-hand benchmark. They show that the pipeline uses motion correctly but do not yet measure accuracy on real signers.
+    \item \textbf{No \LaTeX{} toolchain on the development machine.} This report was written by hand and has not been compiled locally.
+\end{itemize}
+
+\section*{Next Steps}
+\begin{itemize}
+    \item \textbf{Selected model in the live demo:} Load \texttt{models/week8/best\_model.json} in \texttt{scripts/demo\_webcam.py}, run its ONNX components with the Week~8 preprocessing, and measure end-to-end latency on webcam input.
+    \item \textbf{Real video:} Evaluate the selected model on recorded WLASL clips \cite{li2020word} of the 30 glosses, including two-handed signs with crossing and occluding hands.
+    \item \textbf{Non-dominant motion:} The non-dominant wrist slot stores displacement relative to the dominant hand, so its absolute path is only implicit. Test whether an explicit non-dominant path helps the alternating and converging signs.
+    \item \textbf{Final report:} Consolidate Weeks~1--8 into the final write-up and presentation.
+\end{itemize}
+
+\section*{Questions or Feedback Needed}
+\begin{enumerate}
+    \item \textbf{Earlier results:} The Week~1--6 numbers were measured on a benchmark without signer variation and are now known to be optimistic. Should the final report re-run those experiments on the Week~7 benchmark, or present them as they are with this limitation stated?
+    \item \textbf{Selection protocol:} Is selecting the final model by mean cross-validated Top-1 over 19 candidates acceptable, or would a nested cross-validation (selection inside each outer fold) be expected for the final evaluation?
+\end{enumerate}
+
+\section*{Team Contributions}
+This is an individual course project directed and evaluated by \textbf{Ahmad Nakhala}. Week~8 contributions include:
+\begin{itemize}
+    \item the diagnosis of the Week~7 accuracy collapse and the global wrist trajectory encoding;
+    \item the 6-D motion stream and two-stream probability fusion;
+    \item per-joint temporal convolution for both graph models;
+    \item the candidate study, model selection, and saved-model verification in \texttt{scripts/run\_week8\_pipeline.py};
+    \item 16 new unit tests in \texttt{tests/test\_week8\_motion.py}. All 67 tests of Weeks~2--8 pass.
+\end{itemize}
+An AI coding assistant was used as a pair-programming tool for implementation scaffolding, debugging, test generation, and \LaTeX{} formatting. Experiment design, interpretation of results, and final reporting remain the responsibility of the author.
+
+\bibliographystyle{plain}
+\bibliography{bibliography}
+
+\end{document}

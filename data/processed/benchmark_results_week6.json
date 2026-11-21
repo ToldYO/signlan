@@ -1,0 +1,734 @@
+{
+  "cross_validation": {
+    "protocol": {
+      "folds": 5,
+      "repeats": 2,
+      "epochs": 45,
+      "num_samples": 150,
+      "num_classes": 30
+    },
+    "models": {
+      "bigru": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.6000000000000001,
+            "std": 0.11331154474650633
+          },
+          "top_5_accuracy": {
+            "mean": 0.9133333333333334,
+            "std": 0.03583225665910466
+          },
+          "macro_f1": {
+            "mean": 0.5291111111111111,
+            "std": 0.12514441589033146
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.53,
+          0.67
+        ],
+        "per_class_top_1": {
+          "hello": 0.6,
+          "thank you": 0.8,
+          "please": 0.7,
+          "yes": 0.7,
+          "no": 0.6,
+          "sorry": 0.6,
+          "goodbye": 1.0,
+          "drink": 1.0,
+          "eat": 0.8,
+          "help": 0.3,
+          "want": 0.8,
+          "like": 0.8,
+          "stop": 0.9,
+          "go": 0.9,
+          "see": 0.8,
+          "come": 0.9,
+          "need": 0.3,
+          "water": 0.0,
+          "food": 0.8,
+          "friend": 0.0,
+          "family": 0.5,
+          "house": 0.4,
+          "school": 0.8,
+          "book": 0.3,
+          "computer": 0.4,
+          "good": 0.3,
+          "bad": 0.3,
+          "happy": 1.0,
+          "sad": 0.3,
+          "more": 0.4
+        },
+        "parameter_count": 589342,
+        "mean_temperature": 0.47548885345458985,
+        "ece_before": 0.28986682976285616,
+        "ece_after": 0.06529957637190817
+      },
+      "tcn": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.6433333333333333,
+            "std": 0.07036062310661138
+          },
+          "top_5_accuracy": {
+            "mean": 0.9166666666666666,
+            "std": 0.05719794522770555
+          },
+          "macro_f1": {
+            "mean": 0.575,
+            "std": 0.07725618757432004
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.5799166666666666,
+          0.7066666666666667
+        ],
+        "per_class_top_1": {
+          "hello": 0.9,
+          "thank you": 0.8,
+          "please": 0.6,
+          "yes": 0.5,
+          "no": 0.9,
+          "sorry": 0.5,
+          "goodbye": 0.6,
+          "drink": 1.0,
+          "eat": 0.5,
+          "help": 0.6,
+          "want": 0.5,
+          "like": 0.6,
+          "stop": 0.7,
+          "go": 0.8,
+          "see": 0.6,
+          "come": 0.8,
+          "need": 0.6,
+          "water": 0.7,
+          "food": 1.0,
+          "friend": 0.5,
+          "family": 0.5,
+          "house": 0.6,
+          "school": 1.0,
+          "book": 0.7,
+          "computer": 0.4,
+          "good": 0.3,
+          "bad": 0.5,
+          "happy": 0.5,
+          "sad": 0.4,
+          "more": 0.7
+        },
+        "parameter_count": 679774,
+        "mean_temperature": 0.8264341950416565,
+        "ece_before": 0.10324404418468475,
+        "ece_after": 0.10227321485678356
+      },
+      "stgcn": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.16999999999999998,
+            "std": 0.057628011021733073
+          },
+          "top_5_accuracy": {
+            "mean": 0.6133333333333334,
+            "std": 0.05921294486432989
+          },
+          "macro_f1": {
+            "mean": 0.09469047619047619,
+            "std": 0.04170098443975381
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.12333333333333334,
+          0.21666666666666667
+        ],
+        "per_class_top_1": {
+          "hello": 0.0,
+          "thank you": 0.6,
+          "please": 0.2,
+          "yes": 0.2,
+          "no": 0.2,
+          "sorry": 0.0,
+          "goodbye": 0.3,
+          "drink": 0.4,
+          "eat": 0.1,
+          "help": 0.0,
+          "want": 0.4,
+          "like": 0.3,
+          "stop": 0.1,
+          "go": 0.1,
+          "see": 0.5,
+          "come": 0.1,
+          "need": 0.4,
+          "water": 0.2,
+          "food": 0.2,
+          "friend": 0.1,
+          "family": 0.0,
+          "house": 0.1,
+          "school": 0.2,
+          "book": 0.0,
+          "computer": 0.1,
+          "good": 0.2,
+          "bad": 0.0,
+          "happy": 0.1,
+          "sad": 0.0,
+          "more": 0.0
+        },
+        "parameter_count": 68670,
+        "mean_temperature": 0.5028435617685318,
+        "ece_before": 0.0480840627104044,
+        "ece_after": 0.05990714440743128
+      },
+      "transformer": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.16,
+            "std": 0.06440611887195306
+          },
+          "top_5_accuracy": {
+            "mean": 0.5666666666666667,
+            "std": 0.05443310539518172
+          },
+          "macro_f1": {
+            "mean": 0.08774867724867726,
+            "std": 0.04491438764119098
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.11666666666666667,
+          0.20666666666666667
+        ],
+        "per_class_top_1": {
+          "hello": 0.2,
+          "thank you": 0.5,
+          "please": 0.4,
+          "yes": 0.2,
+          "no": 0.0,
+          "sorry": 0.1,
+          "goodbye": 0.0,
+          "drink": 0.0,
+          "eat": 0.0,
+          "help": 0.0,
+          "want": 0.2,
+          "like": 0.1,
+          "stop": 0.1,
+          "go": 0.1,
+          "see": 0.1,
+          "come": 0.0,
+          "need": 0.6,
+          "water": 0.1,
+          "food": 0.4,
+          "friend": 0.3,
+          "family": 0.0,
+          "house": 0.0,
+          "school": 0.5,
+          "book": 0.1,
+          "computer": 0.1,
+          "good": 0.2,
+          "bad": 0.0,
+          "happy": 0.2,
+          "sad": 0.1,
+          "more": 0.2
+        },
+        "parameter_count": 425502,
+        "mean_temperature": 0.8446300387382507,
+        "ece_before": 0.044760148152709005,
+        "ece_after": 0.054431922460595764
+      },
+      "adaptive_motion_stgcn": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.18666666666666668,
+            "std": 0.07235031376044314
+          },
+          "top_5_accuracy": {
+            "mean": 0.6566666666666667,
+            "std": 0.11005049346146119
+          },
+          "macro_f1": {
+            "mean": 0.12242857142857141,
+            "std": 0.06070598207214214
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.14,
+          0.23333333333333334
+        ],
+        "per_class_top_1": {
+          "hello": 0.0,
+          "thank you": 0.3,
+          "please": 0.2,
+          "yes": 0.0,
+          "no": 0.1,
+          "sorry": 0.4,
+          "goodbye": 0.0,
+          "drink": 0.0,
+          "eat": 0.4,
+          "help": 0.1,
+          "want": 0.3,
+          "like": 0.2,
+          "stop": 0.3,
+          "go": 0.1,
+          "see": 0.1,
+          "come": 0.3,
+          "need": 0.4,
+          "water": 0.1,
+          "food": 0.8,
+          "friend": 0.0,
+          "family": 0.3,
+          "house": 0.1,
+          "school": 0.6,
+          "book": 0.2,
+          "computer": 0.0,
+          "good": 0.2,
+          "bad": 0.0,
+          "happy": 0.0,
+          "sad": 0.0,
+          "more": 0.1
+        },
+        "parameter_count": 81591,
+        "mean_temperature": 0.45832307636737823,
+        "ece_before": 0.07547663899759452,
+        "ece_after": 0.06480475222071011
+      },
+      "random_forest": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.55,
+            "std": 0.06526300069150405
+          },
+          "top_5_accuracy": {
+            "mean": 0.8533333333333333,
+            "std": 0.07062332703142535
+          },
+          "macro_f1": {
+            "mean": 0.47655555555555545,
+            "std": 0.07523251566240743
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.4866666666666667,
+          0.6133333333333333
+        ],
+        "per_class_top_1": {
+          "hello": 1.0,
+          "thank you": 1.0,
+          "please": 0.6,
+          "yes": 0.5,
+          "no": 0.4,
+          "sorry": 0.3,
+          "goodbye": 0.4,
+          "drink": 0.4,
+          "eat": 0.5,
+          "help": 0.4,
+          "want": 0.9,
+          "like": 0.1,
+          "stop": 0.6,
+          "go": 1.0,
+          "see": 0.5,
+          "come": 0.5,
+          "need": 0.4,
+          "water": 0.5,
+          "food": 0.7,
+          "friend": 0.2,
+          "family": 0.5,
+          "house": 0.4,
+          "school": 0.9,
+          "book": 0.4,
+          "computer": 0.3,
+          "good": 0.5,
+          "bad": 0.5,
+          "happy": 0.5,
+          "sad": 0.8,
+          "more": 0.8
+        }
+      },
+      "svc": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.2,
+            "std": 0.08012336167697753
+          },
+          "top_5_accuracy": {
+            "mean": 0.4333333333333333,
+            "std": 0.12862041003100252
+          },
+          "macro_f1": {
+            "mean": 0.13773809523809522,
+            "std": 0.07005460093629025
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.15,
+          0.26
+        ],
+        "per_class_top_1": {
+          "hello": 0.5,
+          "thank you": 0.4,
+          "please": 0.2,
+          "yes": 0.0,
+          "no": 0.0,
+          "sorry": 0.0,
+          "goodbye": 0.0,
+          "drink": 0.4,
+          "eat": 0.1,
+          "help": 0.0,
+          "want": 0.5,
+          "like": 0.0,
+          "stop": 0.2,
+          "go": 0.9,
+          "see": 0.3,
+          "come": 0.4,
+          "need": 0.0,
+          "water": 0.0,
+          "food": 0.6,
+          "friend": 0.0,
+          "family": 0.2,
+          "house": 0.1,
+          "school": 0.0,
+          "book": 0.0,
+          "computer": 0.0,
+          "good": 0.2,
+          "bad": 0.5,
+          "happy": 0.4,
+          "sad": 0.1,
+          "more": 0.0
+        }
+      },
+      "ensemble": {
+        "fold_summary": {
+          "top_1_accuracy": {
+            "mean": 0.7,
+            "std": 0.054433105395181744
+          },
+          "top_5_accuracy": {
+            "mean": 0.9333333333333333,
+            "std": 0.04969039949999532
+          },
+          "macro_f1": {
+            "mean": 0.6405555555555557,
+            "std": 0.06578897552334677
+          }
+        },
+        "top_1_bootstrap_ci95": [
+          0.6366666666666667,
+          0.7633333333333333
+        ],
+        "per_class_top_1": {
+          "hello": 0.8,
+          "thank you": 1.0,
+          "please": 0.9,
+          "yes": 0.7,
+          "no": 1.0,
+          "sorry": 0.6,
+          "goodbye": 0.8,
+          "drink": 1.0,
+          "eat": 0.8,
+          "help": 0.5,
+          "want": 0.7,
+          "like": 0.7,
+          "stop": 0.7,
+          "go": 0.9,
+          "see": 0.8,
+          "come": 0.9,
+          "need": 0.6,
+          "water": 0.8,
+          "food": 1.0,
+          "friend": 0.5,
+          "family": 0.6,
+          "house": 0.7,
+          "school": 0.9,
+          "book": 0.6,
+          "computer": 0.3,
+          "good": 0.2,
+          "bad": 0.3,
+          "happy": 0.7,
+          "sad": 0.4,
+          "more": 0.6
+        }
+      }
+    },
+    "best_single_model": "tcn",
+    "mcnemar_vs_ensemble": {
+      "bigru": {
+        "a_only_correct": 26,
+        "b_only_correct": 9,
+        "p_value": 0.005988120567053557
+      },
+      "tcn": {
+        "a_only_correct": 15,
+        "b_only_correct": 6,
+        "p_value": 0.0783538818359375
+      },
+      "stgcn": {
+        "a_only_correct": 82,
+        "b_only_correct": 6,
+        "p_value": 3.7711198441363256e-18
+      },
+      "transformer": {
+        "a_only_correct": 86,
+        "b_only_correct": 3,
+        "p_value": 3.7988915866351353e-22
+      },
+      "adaptive_motion_stgcn": {
+        "a_only_correct": 83,
+        "b_only_correct": 5,
+        "p_value": 2.6897131479179897e-19
+      },
+      "random_forest": {
+        "a_only_correct": 40,
+        "b_only_correct": 20,
+        "p_value": 0.01348929373119186
+      },
+      "svc": {
+        "a_only_correct": 76,
+        "b_only_correct": 12,
+        "p_value": 1.567340030469408e-12
+      }
+    },
+    "mcnemar_best_vs_random_forest": {
+      "a_only_correct": 34,
+      "b_only_correct": 23,
+      "p_value": 0.18485048241641844
+    }
+  },
+  "deployment": {
+    "bigru": {
+      "pytorch_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 6.309895000011541,
+        "std_latency_ms": 1.810178496246979,
+        "median_latency_ms": 6.254249999983585,
+        "p90_latency_ms": 8.632600000055392,
+        "p95_latency_ms": 8.985485000084738,
+        "p99_latency_ms": 10.223095999886025,
+        "min_latency_ms": 3.183700000136014,
+        "max_latency_ms": 11.647599999832892,
+        "throughput_fps": 158.48124255604426,
+        "parameter_count": 589342,
+        "size_mb": 2.2481613159179688
+      },
+      "onnx_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 0.8223270000038004,
+        "std_latency_ms": 0.10619549443950468,
+        "median_latency_ms": 0.7836999998289684,
+        "p90_latency_ms": 0.9218200000304932,
+        "p95_latency_ms": 0.9432199998627766,
+        "p99_latency_ms": 1.3623709999683338,
+        "min_latency_ms": 0.6917999999132007,
+        "max_latency_ms": 1.4624000000367232,
+        "throughput_fps": 1216.0612505674487,
+        "parameter_count": null,
+        "max_abs_logit_diff": 3.337860107421875e-06,
+        "top_1_agreement": 1.0,
+        "size_mb": 2.255417823791504
+      },
+      "onnx_int8": {
+        "iterations": 300,
+        "mean_latency_ms": 0.8006703333315576,
+        "std_latency_ms": 0.15768758866335025,
+        "median_latency_ms": 0.7785499999499734,
+        "p90_latency_ms": 0.9586900001977484,
+        "p95_latency_ms": 0.9927850000849503,
+        "p99_latency_ms": 1.5751299999237742,
+        "min_latency_ms": 0.5659000003106485,
+        "max_latency_ms": 1.6132000000652624,
+        "throughput_fps": 1248.9534810650964,
+        "parameter_count": null,
+        "max_abs_logit_diff": 0.0781545639038086,
+        "top_1_agreement": 1.0,
+        "size_mb": 1.9945411682128906
+      }
+    },
+    "tcn": {
+      "pytorch_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 5.46329833334615,
+        "std_latency_ms": 1.0611992414072635,
+        "median_latency_ms": 5.730050000011033,
+        "p90_latency_ms": 6.734610000012253,
+        "p95_latency_ms": 7.0872499997904015,
+        "p99_latency_ms": 7.502806000134111,
+        "min_latency_ms": 2.795200000036857,
+        "max_latency_ms": 8.226699999795528,
+        "throughput_fps": 183.0396106865213,
+        "parameter_count": 679774,
+        "size_mb": 2.5931320190429688
+      },
+      "onnx_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 0.5930329999834308,
+        "std_latency_ms": 1.4849366594010798,
+        "median_latency_ms": 0.5008499997529725,
+        "p90_latency_ms": 0.6099199998061522,
+        "p95_latency_ms": 0.6292199999734294,
+        "p99_latency_ms": 2.6800129997536675,
+        "min_latency_ms": 0.3248000002713525,
+        "max_latency_ms": 25.65550000008443,
+        "throughput_fps": 1686.246802501614,
+        "parameter_count": null,
+        "max_abs_logit_diff": 4.291534423828125e-06,
+        "top_1_agreement": 1.0,
+        "size_mb": 2.603696823120117
+      },
+      "onnx_int8": {
+        "iterations": 300,
+        "mean_latency_ms": 1.3811840000062148,
+        "std_latency_ms": 0.19963793263983567,
+        "median_latency_ms": 1.3315500000317115,
+        "p90_latency_ms": 1.511339999660777,
+        "p95_latency_ms": 1.704385000198272,
+        "p99_latency_ms": 2.3398970001335324,
+        "min_latency_ms": 1.0879999999815482,
+        "max_latency_ms": 2.625199999783945,
+        "throughput_fps": 724.0164959885869,
+        "parameter_count": null,
+        "max_abs_logit_diff": 0.12163472175598145,
+        "top_1_agreement": 0.9866666666666667,
+        "size_mb": 0.696284294128418
+      }
+    },
+    "stgcn": {
+      "pytorch_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 1.719764333323231,
+        "std_latency_ms": 1.0309361580528371,
+        "median_latency_ms": 1.5250999997533654,
+        "p90_latency_ms": 2.2447899999406222,
+        "p95_latency_ms": 3.968895000366504,
+        "p99_latency_ms": 6.060068999804569,
+        "min_latency_ms": 0.6594999999833817,
+        "max_latency_ms": 7.497500000226864,
+        "throughput_fps": 581.475019933472,
+        "parameter_count": 68670,
+        "size_mb": 0.26195526123046875
+      },
+      "onnx_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 0.6172206666663745,
+        "std_latency_ms": 0.23276257312161003,
+        "median_latency_ms": 0.5786500003068795,
+        "p90_latency_ms": 0.7353600000897131,
+        "p95_latency_ms": 0.8780800002568867,
+        "p99_latency_ms": 1.9871470000862241,
+        "min_latency_ms": 0.4039000000375381,
+        "max_latency_ms": 2.5085000002036395,
+        "throughput_fps": 1620.1660994292802,
+        "parameter_count": null,
+        "max_abs_logit_diff": 1.1920928955078125e-06,
+        "top_1_agreement": 1.0,
+        "size_mb": 0.27042579650878906
+      },
+      "onnx_int8": {
+        "iterations": 300,
+        "mean_latency_ms": 0.623028333337364,
+        "std_latency_ms": 0.1007446000282652,
+        "median_latency_ms": 0.6307000001015695,
+        "p90_latency_ms": 0.7135700000617362,
+        "p95_latency_ms": 0.757209999665065,
+        "p99_latency_ms": 0.9547800000837005,
+        "min_latency_ms": 0.48560000004727044,
+        "max_latency_ms": 1.3597000001936976,
+        "throughput_fps": 1605.0634401220875,
+        "parameter_count": null,
+        "max_abs_logit_diff": 0.032801270484924316,
+        "top_1_agreement": 0.9933333333333333,
+        "size_mb": 0.0852365493774414
+      }
+    },
+    "transformer": {
+      "pytorch_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 1.862768000005417,
+        "std_latency_ms": 1.3344111900439377,
+        "median_latency_ms": 1.3322499999048887,
+        "p90_latency_ms": 2.9301999999006516,
+        "p95_latency_ms": 4.012635000162847,
+        "p99_latency_ms": 6.966541999786386,
+        "min_latency_ms": 0.5873000000065076,
+        "max_latency_ms": 10.581600000023172,
+        "throughput_fps": 536.8355050103352,
+        "parameter_count": 425502,
+        "size_mb": 1.6231613159179688
+      },
+      "onnx_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 0.6187863333282925,
+        "std_latency_ms": 0.15540404256581794,
+        "median_latency_ms": 0.5762999999205931,
+        "p90_latency_ms": 0.816860000077213,
+        "p95_latency_ms": 0.874124999995729,
+        "p99_latency_ms": 0.9455240002398566,
+        "min_latency_ms": 0.43469999991430086,
+        "max_latency_ms": 1.6710999998394982,
+        "throughput_fps": 1616.0667198663832,
+        "parameter_count": null,
+        "max_abs_logit_diff": 1.1920928955078125e-06,
+        "top_1_agreement": 1.0,
+        "size_mb": 1.676590919494629
+      },
+      "onnx_int8": {
+        "iterations": 300,
+        "mean_latency_ms": 0.6321836666650901,
+        "std_latency_ms": 0.1351109661159924,
+        "median_latency_ms": 0.6111999998665851,
+        "p90_latency_ms": 0.7593700000597892,
+        "p95_latency_ms": 0.7984800003214332,
+        "p99_latency_ms": 0.9095529998648993,
+        "min_latency_ms": 0.49500000022817403,
+        "max_latency_ms": 2.3754999997436244,
+        "throughput_fps": 1581.8187857892995,
+        "parameter_count": null,
+        "max_abs_logit_diff": 0.03723028302192688,
+        "top_1_agreement": 0.98,
+        "size_mb": 0.5496320724487305
+      }
+    },
+    "adaptive_motion_stgcn": {
+      "pytorch_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 1.293957333338464,
+        "std_latency_ms": 0.36593039081721473,
+        "median_latency_ms": 1.322950000030687,
+        "p90_latency_ms": 1.5643100000033883,
+        "p95_latency_ms": 2.166715000066688,
+        "p99_latency_ms": 2.718627000040214,
+        "min_latency_ms": 0.8038000000851753,
+        "max_latency_ms": 2.9824000002918183,
+        "throughput_fps": 772.8230091018212,
+        "parameter_count": 81591,
+        "size_mb": 0.3112449645996094
+      },
+      "onnx_fp32": {
+        "iterations": 300,
+        "mean_latency_ms": 0.6471363333109063,
+        "std_latency_ms": 0.532597116571971,
+        "median_latency_ms": 0.5949999999756983,
+        "p90_latency_ms": 0.7351900001594914,
+        "p95_latency_ms": 0.7832600000938329,
+        "p99_latency_ms": 1.283882999878186,
+        "min_latency_ms": 0.4556999997475941,
+        "max_latency_ms": 9.500699999989592,
+        "throughput_fps": 1545.2694409596163,
+        "parameter_count": null,
+        "max_abs_logit_diff": 3.337860107421875e-06,
+        "top_1_agreement": 1.0,
+        "size_mb": 0.3223609924316406
+      },
+      "onnx_int8": {
+        "iterations": 300,
+        "mean_latency_ms": 0.8399496666697814,
+        "std_latency_ms": 0.1655229535769195,
+        "median_latency_ms": 0.8665000000291911,
+        "p90_latency_ms": 0.9283699997922669,
+        "p95_latency_ms": 0.964460000136569,
+        "p99_latency_ms": 1.354151999853453,
+        "min_latency_ms": 0.5627999998978339,
+        "max_latency_ms": 2.2242999998525192,
+        "throughput_fps": 1190.547528835607,
+        "parameter_count": null,
+        "max_abs_logit_diff": 0.16497087478637695,
+        "top_1_agreement": 1.0,
+        "size_mb": 0.10403919219970703
+      }
+    }
+  }
+}

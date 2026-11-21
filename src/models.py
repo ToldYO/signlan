@@ -57,12 +57,24 @@ class SpatialGraphConv(nn.Module):
         return torch.einsum("vw,btwc->btvc", self.adjacency, x).matmul(self.projection.weight.T) + self.bias
 
 
+def joint_temporal_block(channels: int, dropout: float) -> nn.Sequential:
+    """Two temporal convolutions applied to every joint separately on (B, C, T, V) tensors."""
+    return nn.Sequential(
+        nn.Conv2d(channels, channels, kernel_size=(3, 1), padding=(1, 0)), nn.GELU(),
+        nn.Dropout(dropout), nn.Conv2d(channels, channels, kernel_size=(3, 1), padding=(1, 0)), nn.GELU(),
+    )
+
+
 class STGCNClassifier(nn.Module):
-    """Lightweight spatial-temporal GCN using the anatomical MediaPipe hand graph."""
+    """
+    Lightweight spatial-temporal GCN using the anatomical MediaPipe hand graph.
+    joint_temporal=False pools joints before the temporal convolutions (Weeks 4-7);
+    joint_temporal=True keeps per-joint features through them and pools afterwards (Week 8).
+    """
 
     def __init__(
         self, input_dim: int = 63, num_classes: int = 30,
-        hidden_dim: int = 96, dropout: float = 0.25,
+        hidden_dim: int = 96, dropout: float = 0.25, joint_temporal: bool = False,
     ):
         super().__init__()
         if input_dim % 63 != 0:
@@ -75,10 +87,14 @@ class STGCNClassifier(nn.Module):
         self.gcn2 = SpatialGraphConv(hidden_dim, hidden_dim, adjacency)
         self.norm1 = nn.LayerNorm(hidden_dim)
         self.norm2 = nn.LayerNorm(hidden_dim)
-        self.temporal = nn.Sequential(
-            nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, padding=1), nn.GELU(),
-            nn.Dropout(dropout), nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, padding=1), nn.GELU(),
-        )
+        self.joint_temporal = joint_temporal
+        if joint_temporal:
+            self.temporal = joint_temporal_block(hidden_dim, dropout)
+        else:
+            self.temporal = nn.Sequential(
+                nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, padding=1), nn.GELU(),
+                nn.Dropout(dropout), nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, padding=1), nn.GELU(),
+            )
         self.classifier = nn.Sequential(nn.LayerNorm(hidden_dim), nn.Dropout(dropout), nn.Linear(hidden_dim, num_classes))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -88,17 +104,24 @@ class STGCNClassifier(nn.Module):
         joints = x.reshape(batch, frames, self.num_joints, 3)
         h = F.gelu(self.norm1(self.gcn1(joints)))
         h = F.gelu(self.norm2(self.gcn2(h))) + h
+        if self.joint_temporal:
+            # (B, T, V, C) -> (B, C, T, V); pool over time and joints after the temporal layers.
+            h = self.temporal(h.permute(0, 3, 1, 2))
+            return self.classifier(h.mean(dim=(2, 3)))
         # Pool joints before temporal convolution: (B, C, T).
         h = self.temporal(h.mean(dim=2).transpose(1, 2))
         return self.classifier(h.mean(dim=2))
 
 
 class AdaptiveMotionSTGCNClassifier(nn.Module):
-    """ST-GCN variant that fuses position/velocity and learns graph refinements."""
+    """
+    ST-GCN variant that fuses position/velocity and learns graph refinements.
+    joint_temporal has the same meaning as in STGCNClassifier.
+    """
 
     def __init__(
         self, input_dim: int = 63, num_classes: int = 30,
-        hidden_dim: int = 96, dropout: float = 0.25,
+        hidden_dim: int = 96, dropout: float = 0.25, joint_temporal: bool = False,
     ):
         super().__init__()
         if input_dim % 63 != 0:
@@ -115,10 +138,14 @@ class AdaptiveMotionSTGCNClassifier(nn.Module):
         self.gcn2_projection = nn.Linear(hidden_dim, hidden_dim, bias=False)
         self.norm1 = nn.LayerNorm(hidden_dim)
         self.norm2 = nn.LayerNorm(hidden_dim)
-        self.temporal = nn.Sequential(
-            nn.Conv1d(hidden_dim, hidden_dim, 3, padding=1), nn.GELU(), nn.Dropout(dropout),
-            nn.Conv1d(hidden_dim, hidden_dim, 3, padding=1), nn.GELU(),
-        )
+        self.joint_temporal = joint_temporal
+        if joint_temporal:
+            self.temporal = joint_temporal_block(hidden_dim, dropout)
+        else:
+            self.temporal = nn.Sequential(
+                nn.Conv1d(hidden_dim, hidden_dim, 3, padding=1), nn.GELU(), nn.Dropout(dropout),
+                nn.Conv1d(hidden_dim, hidden_dim, 3, padding=1), nn.GELU(),
+            )
         self.classifier = nn.Sequential(
             nn.LayerNorm(hidden_dim * 2), nn.Dropout(dropout),
             nn.Linear(hidden_dim * 2, num_classes),
@@ -136,14 +163,18 @@ class AdaptiveMotionSTGCNClassifier(nn.Module):
         if features != self.input_dim:
             raise ValueError(f"Expected {self.input_dim} features, got {features}")
         position = x.reshape(batch, frames, self.num_joints, 3)
-        velocity = torch.diff(position, dim=1, prepend=position[:, :1])
+        # Equivalent to torch.diff(prepend=first frame), written with slicing so it exports to ONNX.
+        velocity = position - torch.cat((position[:, :1], position[:, :-1]), dim=1)
         h = self.input_projection(torch.cat((position, velocity), dim=-1))
         adjacency = self.normalized_adjacency()
         h1 = torch.einsum("vw,btwc->btvc", adjacency, h)
         h1 = F.gelu(self.norm1(self.gcn1_projection(h1)))
         h2 = torch.einsum("vw,btwc->btvc", adjacency, h1)
         h = F.gelu(self.norm2(self.gcn2_projection(h2))) + h1
-        h = self.temporal(h.mean(dim=2).transpose(1, 2))
+        if self.joint_temporal:
+            h = self.temporal(h.permute(0, 3, 1, 2)).flatten(2)  # (B, C, T * V)
+        else:
+            h = self.temporal(h.mean(dim=2).transpose(1, 2))
         pooled = torch.cat((h.mean(dim=2), h.amax(dim=2)), dim=1)
         return self.classifier(pooled)
 
