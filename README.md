@@ -1,6 +1,8 @@
 # Low-Latency Privacy-Preserving ASL Recognition via Coordinate Trajectory Tracking
 
-This repository contains the complete implementation for **Weeks 1–9** of the American Sign Language (ASL) dynamic recognition system.
+This repository contains the complete implementation for **Weeks 1–10** of the American Sign Language (ASL) dynamic recognition system.
+
+> **New here?** See [HOW_TO_RUN.md](HOW_TO_RUN.md) for step-by-step setup, the live demo, and how to reproduce the results.
 
 > **Week 9 status.** Weeks 1–8 trained and tested on *rendered* hands, so those models do not recognize real signing. The live demo now uses the Week 9 models, which are trained on real WLASL clips with hand + body landmarks. See [Week 9: real video and the working demo](#week-9-real-video-and-the-working-demo).
 

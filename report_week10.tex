@@ -1,0 +1,173 @@
+\documentclass{article}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{Progress Report -- Week 10\\
+\large More Signers: Adding ASL Citizen Webcam Recordings}
+\author{
+  Ahmad Nakhala \\
+  \texttt{aalnakha@emich.edu} \\
+  \vspace{0.3em}
+  \normalsize Code Repository: \url{https://github.com/ToldYO/signlan}
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section*{Project Overview}
+This project develops a low-latency, privacy-preserving recognizer for dynamic American Sign Language (ASL) words that works on keypoint trajectories instead of raw video. MediaPipe hand and body landmarks \cite{zhang2020mediapipe,lugaresi2019mediapipe,bazarevsky2020blazepose} are converted into the body-anchored $(30, 126)$ feature tensor introduced in Week~9 and classified by a BiGRU with temporal attention \cite{cho2014learning,bahdanau2014neural}, a dilated 1D-TCN \cite{bai2018empirical}, a Transformer, two graph models \cite{yan2018spatial}, two classical baselines \cite{breiman2001random,cortes1995support}, and an ensemble of the five deep models. The vocabulary is the 30 WLASL words chosen in Week~1 \cite{li2020word}.
+
+Week~9 produced the first models trained on real signing, but from only 149 WLASL clips (about five per word, 31 signers). The goal of \textbf{Week~10} was to add more signers, especially signers recorded the way the live demo sees them: at home, on an ordinary webcam. To do this, 972 clips from the ASL Citizen dataset \cite{desai2023aslcitizen} were added. On the combined data (1,121 clips, 77 signers), the selected ensemble reaches \textbf{93.1\% Top-1} and \textbf{98.7\% Top-5} on signers it has never seen, up from 75.8\% in Week~9.
+
+\section*{Current Progress}
+
+\subsection*{1. New data: ASL Citizen}
+ASL Citizen \cite{desai2023aslcitizen} contains 83,399 videos of 2,731 signs by 52 Deaf and hard-of-hearing signers, each recorded on their own webcam. It is distributed as a single 43\,GB zip file. \texttt{scripts/download\_asl\_citizen\_subset.py} reads only the zip's index over HTTP and then fetches the individual videos of the vocabulary with HTTP range requests, so the full archive is never downloaded (about 0.5\,MB per clip).
+\begin{itemize}
+    \item \textbf{Gloss mapping.} Each vocabulary word is mapped to its ASL Citizen gloss (e.g.\ \textit{goodbye} $\rightarrow$ BYE). DRINK, EAT, and WANT each have two sign variants in ASL Citizen; both are kept, which is why these classes have about twice as many clips. FOOD has no separate entry, because in ASL it is the same sign as EAT.
+    \item \textbf{Result.} 977 clips were downloaded from \textbf{46 signers}, about 30 per word. Landmarks were extracted from 972 of them with the Week~9 hand + body extractor; the other 5 did not yield a usable sign.
+    \item \textbf{License.} ASL Citizen is released under the Microsoft Research License, which allows non-commercial research use but forbids redistribution of the data or anything derived from it. The videos and their landmark cache are therefore stored outside the project folder, excluded in \texttt{.gitignore}, and not committed to the repository. Anyone reproducing the results has to run the download script themselves; the README documents the steps and the license terms.
+\end{itemize}
+
+\subsection*{2. Merging FOOD and EAT}
+Week~9 showed that \textit{food} and \textit{eat} are confused with each other, and the reason is that they are one sign. Following the question raised in the Week~9 report, the two words are now merged into one class, \textit{eat / food}, which leaves \textbf{29 classes}. The option \texttt{--keep-food-eat-separate} of \texttt{scripts/run\_week10\_pipeline.py} restores the original 30 classes.
+
+\subsection*{3. Combined dataset}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Source} & \textbf{Clips} & \textbf{Signers} & \textbf{Recording style} \\
+\midrule
+WLASL (Week 9) & 149 & 31 & dictionary and teaching videos, studio-like \\
+ASL Citizen (new) & 972 & 46 & home webcam, signer close to the camera \\
+\midrule
+Total & 1,121 & 77 & 29 classes, 31--72 clips per class \\
+\bottomrule
+\end{tabular}
+\caption{Training data in Week 10.}
+\label{tab:data}
+\end{table}
+Every class now has at least 31 clips (Week~9: 1 to 10). The features, augmentation, and model architectures are the same as in Week~9, so any change in accuracy comes from the data. To keep the run time reasonable (about 75 minutes for the full evaluation on a laptop CPU), deep models are trained for 60 epochs instead of 100, and the classical baselines use 2 augmented copies per clip instead of 8, since there is now much more real data.
+
+\subsection*{4. Cross-dataset test: the Week 9 models on new webcam users}
+Before retraining, the saved Week~9 models (trained on WLASL only) were run on all 972 ASL Citizen clips. None of these 46 signers, cameras, or rooms were seen in training, so this is a direct test of how the Week~9 demo would do on new webcam users.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Week 9 model} & \textbf{Top-1} & \textbf{Top-5} & \textbf{Macro F1} \\
+\midrule
+\textbf{BiGRU + attention} & \textbf{75.7} & \textbf{92.0} & \textbf{72.4} \\
+Ensemble (5 deep models) & 75.4 & 91.4 & 72.1 \\
+Transformer & 72.5 & 89.8 & 69.6 \\
+1D-TCN & 66.7 & 86.7 & 62.5 \\
+Random forest & 58.4 & 82.8 & 53.7 \\
+SVC & 51.3 & 77.8 & 46.8 \\
+Adaptive-motion ST-GCN & 51.2 & 81.7 & 47.4 \\
+ST-GCN & 48.1 & 83.6 & 43.0 \\
+\bottomrule
+\end{tabular}
+\caption{Week 9 models (trained on 149 WLASL clips) tested on 972 ASL Citizen clips, in percent.}
+\label{tab:cross}
+\end{table}
+
+The Week~9 BiGRU reaches 75.7\% on ASL Citizen, almost exactly its signer-independent estimate from Week~9 (75.8\%). This is an independent confirmation that the Week~9 evaluation protocol was not optimistic, and that the body-anchored features transfer from studio video to webcam video.
+
+\subsection*{5. Evaluation protocol}
+\texttt{scripts/run\_week10\_pipeline.py} uses the signer-independent protocol of Week~9: 5-fold cross-validation repeated twice, with all clips of a signer in the same fold, so every test clip comes from a signer the model has not seen. Signer IDs are prefixed by the dataset, so the two datasets cannot share a signer ID by accident. Accuracy is also reported separately for the WLASL and ASL Citizen clips. Bootstrap 95\% intervals \cite{efron1994introduction} and exact McNemar tests \cite{dietterich1998approximate} are computed as before. The stratified protocol was not repeated this week: Week~9 showed it differs from the signer-independent one by under 2 points, and the signer-independent number is the one that matters for the demo.
+
+\subsection*{6. Results}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccccccc}
+\toprule
+ & \multicolumn{5}{c}{\textbf{All clips (signer-independent)}} & \multicolumn{2}{c}{\textbf{Top-1 by source}} \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-8}
+\textbf{Model} & \textbf{Top-1} & \textbf{95\% CI} & \textbf{Top-5} & \textbf{Macro F1} & \textbf{McNemar $p$} & \textbf{ASL Cit.} & \textbf{WLASL} \\
+\midrule
+\textbf{Ensemble (5 deep models)} & \textbf{93.1 $\pm$ 2.2} & [91.7, 94.4] & 98.7 & \textbf{92.9} & -- & \textbf{93.9} & \textbf{87.9} \\
+BiGRU + attention & 92.7 $\pm$ 2.2 & [91.3, 94.0] & \textbf{98.9} & 92.5 & 0.61 & 93.5 & 87.6 \\
+Transformer & 90.7 $\pm$ 2.7 & [89.1, 92.3] & 98.1 & 90.3 & $<0.001$ & 91.3 & 87.2 \\
+1D-TCN & 90.7 $\pm$ 2.7 & [89.2, 92.2] & 97.9 & 90.3 & $<0.001$ & 91.4 & 86.2 \\
+Adaptive-motion ST-GCN & 83.2 $\pm$ 2.7 & [81.2, 85.1] & 97.5 & 82.7 & $<0.001$ & 84.8 & 72.8 \\
+Random forest & 81.8 $\pm$ 2.4 & [79.6, 83.9] & 95.5 & 81.0 & $<0.001$ & 83.5 & 70.5 \\
+ST-GCN & 78.8 $\pm$ 2.3 & [76.4, 81.0] & 96.6 & 77.6 & $<0.001$ & 80.1 & 70.1 \\
+SVC & 76.1 $\pm$ 4.9 & [73.7, 78.5] & 92.3 & 75.8 & $<0.001$ & 79.0 & 57.4 \\
+\bottomrule
+\end{tabular}
+\caption{Signer-independent cross-validation in percent on 1,121 clips, 29 classes, 77 signers (mean $\pm$ standard deviation over 10 folds). McNemar tests compare each model with the ensemble.}
+\label{tab:results}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Large gain from more signers.} Top-1 on unseen signers rose from 75.8\% (Week~9, BiGRU) to 93.1\% (ensemble). On the 149 WLASL clips alone, which were also the Week~9 test set, the BiGRU went from 75.8\% to 87.6\%: adding webcam signers also helps on studio video. The confidence intervals are now about $\pm$1.5 points instead of $\pm$6--7.
+    \item \textbf{Every model improved.} The gains are largest for the weakest models: the ST-GCN went from 40.3\% to 78.8\% and the random forest from 52.7\% to 81.8\%. Week~9's weak results for these models were mostly a data problem.
+    \item \textbf{Model selection.} The ensemble has the highest Top-1 and is selected for the demo. Its lead over the BiGRU (0.4 points) is not significant ($p = 0.61$); its lead over every other model is ($p < 0.001$). The BiGRU remains the best single model.
+    \item \textbf{Webcam vs.\ studio clips.} All models score higher on ASL Citizen than on WLASL (93.9\% vs.\ 87.9\% for the ensemble). ASL Citizen makes up 87\% of the training data and is recorded in a consistent way, while the WLASL clips vary in camera angle, framing, and signing style. The webcam result is the more relevant one for the live demo.
+    \item \textbf{Per class (ensemble).} Eight classes are always recognized (\textit{no, sorry, go, see, need, friend, family, more}), and \textit{hello, please, yes} are at 99\%. Only five classes are below 90\%: \textit{thank you} (64\%), \textit{good} (64\%), \textit{stop} (80\%), \textit{come} (85\%), and \textit{school} (86\%).
+    \item \textbf{One pair causes most errors.} \textit{Thank you} $\rightarrow$ \textit{good} (24 errors) and \textit{good} $\rightarrow$ \textit{thank you} (22 errors) together account for 46 of the 155 errors (30\%). The two signs are nearly identical: both start with a flat hand at the chin and move forward and down. This is a real ambiguity of the vocabulary, similar to FOOD/EAT, but here the signs are not fully identical, so the classes are kept separate. All other confusions occur at most 5 times.
+    \item \textbf{Calibration.} The best-calibrated models are the BiGRU (expected calibration error 2.2\%) and the Transformer (2.9\%). The ensemble's error is higher (12.5\%): each member is calibrated separately \cite{guo2017calibration}, and averaging their probabilities makes the ensemble underconfident. This does not change which word is shown, but it means the demo's 35\% confidence threshold is conservative for the ensemble.
+\end{itemize}
+
+\subsection*{7. Final models and verification}
+All seven models were retrained on all 1,121 clips, calibrated on the out-of-fold logits, and saved to \texttt{models/week10/}. The selection (ensemble of the five deep models, mean of temperature-scaled probabilities) is recorded in \texttt{models/week10/best\_model.json}. The live demo (\texttt{scripts/demo\_webcam.py}) now loads \texttt{models/week10} automatically and falls back to \texttt{models/week9} if it is missing. Two checks were run on the saved files:
+\begin{itemize}
+    \item The reloaded ensemble classifies 99.6\% of its training clips correctly, which confirms that the saved files load and match the training code.
+    \item 40 videos were replayed frame by frame through the live demo's code path. A sign was detected in all 40, and all 40 gave the same word as the offline pipeline. As in Week~9, this checks consistency of the live path, not accuracy, because the clips were in the training set.
+\end{itemize}
+
+\subsection*{8. Tests}
+\texttt{tests/test\_week10\_more\_signers.py} adds 6 unit tests: every vocabulary word has an ASL Citizen mapping, reading of stored and compressed entries from the remote zip, safe file names, the merged \textit{eat / food} class, the 30-class option, and that the ASL Citizen landmark cache stays outside the repository. All 94 tests of Weeks~2--10 pass.
+
+\section*{Challenges and Issues}
+\begin{itemize}
+    \item \textbf{THANK YOU and GOOD.} These two signs are close to identical and account for almost a third of the remaining errors. Separating them reliably may need finer cues (e.g.\ whether the other hand is used) or the context of a sentence, which an isolated-word recognizer does not have.
+    \item \textbf{Data cannot be shared.} The ASL Citizen license forbids redistribution, so the repository contains the download script but not the data or the landmark cache, and the main results cannot be reproduced from the repository alone.
+    \item \textbf{Shorter training.} Deep models were trained for 60 instead of 100 epochs to keep the full evaluation at about 75 minutes. The models may improve slightly with longer training; this was not tested.
+    \item \textbf{Live accuracy is still not measured.} The cross-dataset test (Table~\ref{tab:cross}) and the ASL Citizen results are the best available estimates for a new webcam user. The demo has not yet been tested with a held-out set of recordings from the presenter, who is also not a native signer.
+    \item \textbf{No stratified results this week.} Only the signer-independent protocol was run, so Table~\ref{tab:results} cannot be compared with the stratified column of Week~9.
+    \item \textbf{No \LaTeX{} toolchain on the development machine.} This report has not been compiled locally.
+\end{itemize}
+
+\section*{Next Steps}
+\begin{itemize}
+    \item \textbf{Measure live accuracy:} record webcam examples of every word with \texttt{scripts/record\_samples.py}, hold some out as a test set, and report accuracy with and without adding the rest to training.
+    \item \textbf{THANK YOU vs.\ GOOD:} inspect the misclassified clips and check whether a feature for the non-dominant hand separates the two signs.
+    \item \textbf{Final report and presentation:} consolidate Weeks~1--10, with Table~\ref{tab:results} as the main evaluation, Table~\ref{tab:cross} as the cross-dataset result, and the rendered benchmark of Weeks~1--8 presented as a software pipeline test.
+\end{itemize}
+
+\section*{Questions or Feedback Needed}
+\begin{enumerate}
+    \item \textbf{Non-redistributable data:} Is it acceptable for the main results to depend on a dataset that cannot be included in the repository, as long as the download script and exact steps to reproduce are provided?
+    \item \textbf{Similar signs:} Should THANK YOU and GOOD be kept as separate classes (the current choice) or merged like FOOD and EAT?
+    \item \textbf{Headline number:} Should the final report lead with the ensemble (93.1\%) or with the best single model, the BiGRU (92.7\%), given that the difference is not significant and the BiGRU is about five times cheaper to run?
+\end{enumerate}
+
+\section*{Team Contributions}
+This is an individual course project directed and evaluated by \textbf{Ahmad Nakhala}. Week~10 contributions include:
+\begin{itemize}
+    \item the ASL Citizen download script using HTTP range requests, and the gloss mapping for the vocabulary;
+    \item the merged \textit{eat / food} class and the 29-class vocabulary;
+    \item the cross-dataset test of the Week~9 models and the combined signer-independent evaluation in \texttt{scripts/run\_week10\_pipeline.py};
+    \item the final Week~10 models and the demo update to load them;
+    \item 6 new unit tests in \texttt{tests/test\_week10\_more\_signers.py}.
+\end{itemize}
+An AI coding assistant was used for implementation, debugging, test generation, running the experiments, and drafting this report. The direction of the work, the interpretation of the results, and the final report remain the responsibility of the author.
+
+\bibliographystyle{plain}
+\bibliography{bibliography}
+
+\end{document}
