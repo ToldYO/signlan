@@ -61,6 +61,8 @@ pip install -r requirements.txt
 
 You'll see `(venv)` at the start of your terminal prompt while the environment is active. **Activate it again every time you open a new terminal**, or Python will not find the packages.
 
+`requirements.txt` pins the exact library versions the models were saved with. Install from it as shown; do not upgrade those packages, or the saved models may not load.
+
 Optional extras, only needed for the ONNX export steps of Weeks 4 and 6:
 ```bash
 pip install onnx onnxruntime
@@ -70,7 +72,7 @@ pip install onnx onnxruntime
 ```bash
 python -m unittest discover -s tests -p "test_*.py"
 ```
-You should see `Ran 94 tests` and `OK` after about 20 seconds.
+You should see `Ran 94 tests` and `OK` after about 20 seconds. Without the optional ONNX extras it says `OK (skipped=2)`, which is fine.
 
 ---
 
@@ -220,6 +222,7 @@ The weekly reports are LaTeX files (`report_week2.tex` … `report_week10.tex`) 
 | Problem | Fix |
 |---|---|
 | `ModuleNotFoundError: No module named 'numpy'` (or torch, cv2, mediapipe) | The virtual environment is not active, or a different Python is running. Activate it (Step 3) and run `python --version` to check you are on 3.12. In VS Code, choose the `venv` interpreter with *Python: Select Interpreter*. |
+| `TypeError: __cinit__() takes exactly 4 positional arguments`, `InconsistentVersionWarning`, or `No module named 'psutil'` | Packages were installed from an older copy of `requirements.txt` or upgraded afterwards. With the venv active, run `pip install -r requirements.txt` again to install the pinned versions. |
 | `pip install` fails on `mediapipe` | Your Python version is not supported by MediaPipe. Install Python 3.12 and recreate the virtual environment. |
 | The demo window is black or says the camera can't be opened | Close other apps that use the camera (Zoom, Teams). Try `--cam 1`. On macOS, allow camera access for the terminal in *System Settings → Privacy & Security → Camera*. |
 | Error downloading `hand_landmarker.task` or `pose_landmarker_lite.task` | The first run needs internet access. Check your connection or firewall and run the command again. |

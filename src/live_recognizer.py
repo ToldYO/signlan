@@ -153,7 +153,11 @@ class SignRecognizer:
                 self.models[name] = model.eval()
                 self.temperatures[name] = float(checkpoint.get("temperature", 1.0))
             else:
-                self.models[name] = joblib.load(entry["path"])
+                try:
+                    self.models[name] = joblib.load(entry["path"])
+                except Exception as error:  # e.g. a scikit-learn version that cannot read the file
+                    print(f"[warning] could not load {name} ({type(error).__name__}: {error}); "
+                          f"skipping it. Install the versions in requirements.txt to use it.")
         self.ensemble_members = [m for m in self.config["ensemble_members"] if m in self.models]
         self.candidates = list(self.models) + (["ensemble"] if self.ensemble_members else [])
         self.default = self.config["candidate"] if self.config["candidate"] in self.candidates else self.candidates[0]
